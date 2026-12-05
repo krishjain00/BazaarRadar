@@ -1,0 +1,11 @@
+[project]
+name = "bazaarradar-backend"
+version = "0.1.0"
+description = "Backend service for BazaarRadar"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "sqlalchemy",
+    "pydantic-settings",
+]
