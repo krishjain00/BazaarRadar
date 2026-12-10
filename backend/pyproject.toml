@@ -6,6 +6,8 @@ requires-python = ">=3.11"
 dependencies = [
     "fastapi",
     "uvicorn[standard]",
-    "sqlalchemy",
+    "sqlalchemy>=2.0",
+    "psycopg[binary]",
     "pydantic-settings",
+    "python-dotenv",
 ]
