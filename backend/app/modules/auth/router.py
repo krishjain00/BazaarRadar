@@ -49,3 +49,37 @@ def register_user(
     db.commit()
     db.refresh(user)
     return user
+
+from app.core.security import create_access_token, hash_password, verify_password
+from app.modules.auth.schemas import LoginRequest, RegisterRequest, TokenResponse, UserResponse
+
+@router.post("/login", response_model=TokenResponse)
+def login_user(
+    payload: LoginRequest,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    normalized_email = payload.email.strip().lower()
+
+    user = db.scalar(
+        select(User).where(func.lower(User.email) == normalized_email)
+    )
+    if user is None or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if user.account_status != "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account is suspended.",
+        )
+
+    access_token = create_access_token(
+        data={
+            "sub": str(user.id),
+            "role": user.platform_role,
+        }
+    )
+    return TokenResponse(access_token=access_token)
