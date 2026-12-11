@@ -1,6 +1,8 @@
+from collections.abc import Generator
+
 from sqlalchemy import create_engine
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from sqlalchemy.engine import URL
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import settings
 
@@ -30,7 +32,6 @@ SessionLocal = sessionmaker(
 
 class Base(DeclarativeBase):
     pass
-
 
 from collections.abc import Generator
 from sqlalchemy.orm import Session
