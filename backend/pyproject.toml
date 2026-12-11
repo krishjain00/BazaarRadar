@@ -10,4 +10,8 @@ dependencies = [
     "psycopg[binary]",
     "pydantic-settings",
     "python-dotenv",
+    "alembic",
+    "geoalchemy2"
 ]
+[tool.setuptools.packages.find]
+include = ["app*"]
