@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from geoalchemy2 import Geography
 
-from app.core.database import Base
+from database.base import Base
 
 
 class Shop(Base):
