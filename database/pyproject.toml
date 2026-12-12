@@ -1,0 +1,21 @@
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bazaarradar-database"
+version = "0.1.0"
+description = "Database models and migrations for BazaarRadar"
+requires-python = ">=3.11"
+dependencies = [
+    "sqlalchemy>=2.0",
+    "geoalchemy2",
+    "psycopg[binary]",
+    "alembic",
+    "python-dotenv"
+]
+
+[tool.setuptools]
+packages = ["database", "database.models"]
+package-dir = { "database" = ".", "database.models" = "models" }

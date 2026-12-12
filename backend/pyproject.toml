@@ -1,3 +1,4 @@
+
 [project]
 name = "bazaarradar-backend"
 version = "0.1.0"
@@ -9,9 +10,8 @@ dependencies = [
     "sqlalchemy>=2.0",
     "psycopg[binary]",
     "pydantic-settings",
-    "python-dotenv",
-    "alembic",
-    "geoalchemy2"
+    "python-dotenv"
 ]
+
 [tool.setuptools.packages.find]
 include = ["app*"]
