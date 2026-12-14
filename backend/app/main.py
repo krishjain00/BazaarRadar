@@ -26,3 +26,7 @@ def database_health_check(db: Session = Depends(get_db)):
 from app.modules.auth.router import router as auth_router
 
 app.include_router(auth_router)
+
+from app.modules.shops.router import router as shops_router
+
+app.include_router(shops_router)
