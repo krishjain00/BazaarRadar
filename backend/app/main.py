@@ -37,3 +37,8 @@ from app.modules.inventory.router import router as inventory_router
 
 app.include_router(catalogue_router)
 app.include_router(inventory_router)
+
+
+from app.modules.discovery.router import router as discovery_router
+
+app.include_router(discovery_router)
