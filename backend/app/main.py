@@ -30,3 +30,10 @@ app.include_router(auth_router)
 from app.modules.shops.router import router as shops_router
 
 app.include_router(shops_router)
+
+
+from app.modules.catalogue.router import router as catalogue_router
+from app.modules.inventory.router import router as inventory_router
+
+app.include_router(catalogue_router)
+app.include_router(inventory_router)
