@@ -1,0 +1,2883 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BazaarRadar — Hyperlocal Discovery &amp; Retail Intelligence</title>
+
+  <!-- Inter Sans-Serif Font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: [
+              'Inter',
+              'system-ui',
+              '-apple-system',
+              'BlinkMacSystemFont',
+              'Segoe UI',
+              'Roboto',
+              'sans-serif',
+            ],
+          },
+          boxShadow: {
+            card: '0 1px 3px 0 rgba(15, 23, 42, 0.05), 0 1px 2px -1px rgba(15, 23, 42, 0.04)',
+            drawer: '0 24px 48px -12px rgba(15, 23, 42, 0.22)',
+          },
+        },
+      },
+    };
+  </script>
+</head>
+<body class="bg-slate-50 text-slate-900 font-sans antialiased selection:bg-emerald-100 selection:text-emerald-950 min-h-screen flex flex-col overflow-x-hidden">
+  <!-- Non-blocking Toast Banner Container -->
+  <div
+    id="toast-container"
+    aria-live="polite"
+    class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full px-4 sm:px-0 pointer-events-none"
+  ></div>
+
+  <!-- ===================================================================== -->
+  <!-- 1. PERSISTENT BRAND HEADER + COLLAPSIBLE API & AUTH DRAWER            -->
+  <!-- ===================================================================== -->
+  <nav class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <button
+          type="button"
+          onclick="returnToRoleGate()"
+          class="w-9 h-9 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white flex items-center justify-center font-bold text-sm shrink-0 shadow-2xs transition"
+          title="Return to BazaarRadar Home"
+        >
+          BR
+        </button>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-lg font-bold tracking-tight text-slate-900">BazaarRadar</span>
+            <span
+              id="active-role-pill"
+              class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200"
+            >
+              Choose Role
+            </span>
+          </div>
+          <p class="text-xs text-slate-500 truncate hidden sm:block">
+            Hyperlocal product discovery &amp; practical retail intelligence
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onclick="toggleApiSettingsDrawer()"
+          class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold px-3 py-2 transition"
+        >
+          <span id="api-status-dot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+          <span id="api-status-text">API &amp; Auth</span>
+        </button>
+
+        <button
+          id="btn-switch-role"
+          type="button"
+          onclick="returnToRoleGate()"
+          class="hidden items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold px-3.5 py-2 transition shadow-2xs"
+        >
+          <span>Switch Role</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Collapsible API & Auth Settings Drawer (Collapsed by Default) -->
+    <div id="api-settings-drawer" class="hidden border-t border-slate-200 bg-slate-900 text-slate-100">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-4 text-xs">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="flex items-center gap-1.5 text-slate-300">
+              <span class="text-slate-400">Base URL:</span>
+              <input
+                id="api-base-url"
+                type="text"
+                value="http://127.0.0.1:8000"
+                class="bg-slate-800 text-white border border-slate-700 rounded-lg px-2.5 py-1.5 w-48 sm:w-56 focus:outline-none focus:border-emerald-500"
+                placeholder="http://127.0.0.1:8000"
+              />
+            </label>
+
+            <label class="flex items-center gap-1.5 text-slate-300">
+              <span class="text-slate-400">Bearer Token:</span>
+              <input
+                id="api-bearer-token"
+                type="password"
+                oninput="onBearerTokenChanged()"
+                class="bg-slate-800 text-white border border-slate-700 rounded-lg px-2.5 py-1.5 w-40 sm:w-48 focus:outline-none focus:border-emerald-500"
+                placeholder="Paste JWT token..."
+              />
+            </label>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+              <button
+                id="conn-mode-live"
+                type="button"
+                onclick="setConnectionMode('live_only')"
+                class="px-2.5 py-1 rounded-md text-xs font-medium transition bg-emerald-700 text-white"
+              >
+                Live API
+              </button>
+              <button
+                id="conn-mode-preview"
+                type="button"
+                onclick="setConnectionMode('sample_preview')"
+                class="px-2.5 py-1 rounded-md text-xs font-medium transition text-slate-300 hover:text-white"
+              >
+                Sample Preview
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onclick="testApiConnection(true)"
+              class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 font-medium transition"
+            >
+              Test Connection
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick Sign-In via POST /auth/login -->
+        <form onsubmit="submitQuickLogin(event)" class="pt-3 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+          <div class="sm:col-span-4">
+            <label for="quick-login-email" class="block text-[11px] text-slate-400 mb-1">
+              Account Email / Username (/auth/login)
+            </label>
+            <input
+              id="quick-login-email"
+              type="text"
+              placeholder="shopkeeper@bazaarradar.local"
+              class="w-full bg-slate-800 text-white border border-slate-700 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+          <div class="sm:col-span-4">
+            <label for="quick-login-password" class="block text-[11px] text-slate-400 mb-1">
+              Password
+            </label>
+            <input
+              id="quick-login-password"
+              type="password"
+              placeholder="••••••••"
+              class="w-full bg-slate-800 text-white border border-slate-700 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+          <div class="sm:col-span-4 flex items-center gap-2">
+            <button
+              type="submit"
+              class="flex-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold px-3 py-1.5 transition"
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onclick="clearBearerToken()"
+              class="rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-medium px-3 py-1.5 transition"
+            >
+              Clear Token
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+
+    <!-- ===================================================================== -->
+    <!-- 2. 3-ROLE ENTRY SCREEN                                                -->
+    <!-- ===================================================================== -->
+    <section id="view-role-gate" class="space-y-8">
+      <div class="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-card">
+        <div class="max-w-2xl">
+          <span class="inline-block text-xs font-semibold uppercase tracking-wider px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+            BazaarRadar Platform
+          </span>
+          <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight mt-3">
+            Choose how you want to continue
+          </h1>
+          <p class="text-sm sm:text-base text-slate-600 mt-2 leading-relaxed">
+            Browse local shops as a guest customer, run your store in Basic or Intelligence mode as a shopkeeper, or moderate platform activity as an admin.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-5 mt-7">
+          <!-- Customer -->
+          <div class="rounded-2xl border border-slate-200 hover:border-emerald-400 bg-slate-50/50 hover:bg-emerald-50/30 p-5 flex flex-col justify-between transition">
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold uppercase tracking-wider text-emerald-800 bg-emerald-100/80 px-2.5 py-1 rounded-lg">
+                  Customer
+                </span>
+                <span class="text-xs font-medium text-slate-500">Guest access</span>
+              </div>
+              <h2 class="text-lg font-bold text-slate-900">Discover Nearby Products</h2>
+              <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                Search items around Ujjain or Jaipur, compare shared prices, view honest stock status, and send enquiries without signing in.
+              </p>
+            </div>
+            <button
+              type="button"
+              onclick="enterCustomerFlow()"
+              class="mt-5 w-full rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-sm font-semibold py-2.5 px-4 transition shadow-2xs"
+            >
+              Continue as Customer
+            </button>
+          </div>
+
+          <!-- Shopkeeper -->
+          <div class="rounded-2xl border border-slate-200 hover:border-emerald-400 bg-slate-50/50 hover:bg-emerald-50/30 p-5 flex flex-col justify-between transition">
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold uppercase tracking-wider text-emerald-800 bg-emerald-100/80 px-2.5 py-1 rounded-lg">
+                  Shopkeeper
+                </span>
+                <span class="text-xs font-medium text-slate-500">Basic &amp; Intelligence</span>
+              </div>
+              <h2 class="text-lg font-bold text-slate-900">Shop &amp; Stock Workspace</h2>
+              <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                Switch between Basic and Intelligence modes without losing data, manage inventory, record counter sales, and reply to enquiries.
+              </p>
+            </div>
+            <button
+              type="button"
+              onclick="enterShopkeeperFlow()"
+              class="mt-5 w-full rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-sm font-semibold py-2.5 px-4 transition shadow-2xs"
+            >
+              Continue as Shopkeeper
+            </button>
+          </div>
+
+          <!-- Admin -->
+          <div class="rounded-2xl border border-slate-200 hover:border-emerald-400 bg-slate-50/50 hover:bg-emerald-50/30 p-5 flex flex-col justify-between transition">
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-800 bg-slate-200/80 px-2.5 py-1 rounded-lg">
+                  Admin
+                </span>
+                <span class="text-xs font-medium text-slate-500">Moderation</span>
+              </div>
+              <h2 class="text-lg font-bold text-slate-900">Admin Console</h2>
+              <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                Sign in with admin credentials or token, inspect platform overview stats, and toggle shop active or suspended status.
+              </p>
+            </div>
+            <button
+              type="button"
+              onclick="enterAdminFlow()"
+              class="mt-5 w-full rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-900 text-sm font-semibold py-2.5 px-4 transition"
+            >
+              Continue as Admin
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- 3A. CUSTOMER SETUP STEP (OPTIONAL PROFILE + LOCALITY / GPS)           -->
+    <!-- ===================================================================== -->
+    <section id="view-customer-setup" class="hidden space-y-6">
+      <div class="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-card max-w-3xl mx-auto">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+            Customer Details • Optional
+          </span>
+          <span id="setup-gps-status" class="text-xs font-medium text-slate-500">
+            Ready for locality or GPS
+          </span>
+        </div>
+
+        <h1 class="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+          Where are you looking for items?
+        </h1>
+        <p class="text-sm text-slate-600 mt-1">
+          Enter optional details to prefill enquiries later, pick a locality, or skip straight to nearby discovery.
+        </p>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6">
+          <div>
+            <label for="customer-profile-name" class="block text-xs font-semibold text-slate-700 mb-1">
+              Your Name (Optional)
+            </label>
+            <input
+              id="customer-profile-name"
+              type="text"
+              placeholder="e.g., Ananya Sharma"
+              class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
+            />
+          </div>
+
+          <div>
+            <label for="customer-profile-phone" class="block text-xs font-semibold text-slate-700 mb-1">
+              Phone Number (Optional)
+            </label>
+            <input
+              id="customer-profile-phone"
+              type="tel"
+              placeholder="e.g., +91 98270 55443"
+              class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
+            />
+          </div>
+        </div>
+
+        <div class="mt-5 pt-5 border-t border-slate-100 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label for="setup-area-select" class="text-xs font-semibold text-slate-700">
+              Area Preset
+            </label>
+            <button
+              type="button"
+              onclick="detectLocation(false)"
+              class="rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold px-3 py-1.5 transition"
+            >
+              Use My GPS
+            </button>
+          </div>
+
+          <select
+            id="setup-area-select"
+            onchange="onSetupAreaChange()"
+            class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:outline-none focus:border-emerald-700"
+          >
+            <option value="freeganj">Freeganj, Ujjain</option>
+            <option value="mahakal">Mahakal / Tower Chowk, Ujjain</option>
+            <option value="vaishali">Vaishali Nagar, Jaipur</option>
+            <option value="mnit">MNIT, Jaipur</option>
+          </select>
+
+          <p id="setup-selected-location-preview" class="text-xs font-medium text-emerald-900 bg-emerald-50/70 border border-emerald-200/70 rounded-xl px-3.5 py-2">
+            Selected location: Near Freeganj, Ujjain
+          </p>
+        </div>
+
+        <div class="mt-7 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-3">
+          <button
+            type="button"
+            onclick="skipToCustomerDiscovery()"
+            class="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold px-5 py-2.5 transition"
+          >
+            Skip &amp; Browse
+          </button>
+          <button
+            type="button"
+            onclick="confirmCustomerSetupAndBrowse()"
+            class="rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-sm font-semibold px-6 py-2.5 transition shadow-2xs"
+          >
+            Continue to Discovery
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- 3B. CUSTOMER DISCOVERY VIEW (GET /discovery/nearby)                   -->
+    <!-- ===================================================================== -->
+    <section id="view-customer-discovery" class="hidden space-y-6">
+      <!-- Hidden raw coordinates used for API requests -->
+      <input id="discovery-lat" type="hidden" value="23.1765" />
+      <input id="discovery-lng" type="hidden" value="75.7885" />
+
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-card">
+        <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-5">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+              Discover products near you
+            </h1>
+            <p class="text-sm text-slate-600 mt-1">
+              Check local availability, compare shared prices, and send quick enquiries without an account.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onclick="applyLocationPreset('freeganj')"
+              class="px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 transition"
+            >
+              Freeganj, Ujjain
+            </button>
+            <button
+              type="button"
+              onclick="applyLocationPreset('mahakal')"
+              class="px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 transition"
+            >
+              Tower Chowk, Ujjain
+            </button>
+            <button
+              type="button"
+              onclick="applyLocationPreset('vaishali')"
+              class="px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 transition"
+            >
+              Vaishali Nagar, Jaipur
+            </button>
+            <button
+              type="button"
+              onclick="detectLocation(false)"
+              class="px-2.5 py-1 rounded-lg text-xs font-medium border border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 transition"
+            >
+              Use My GPS
+            </button>
+          </div>
+        </div>
+
+        <!-- Clean Location Badge & Area Selector -->
+        <div class="mb-4 rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div class="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+            <span id="discovery-location-label" class="font-semibold text-emerald-950">
+              Near Freeganj, Ujjain
+            </span>
+            <span id="discovery-location-sub" class="text-xs text-emerald-800/80">
+              Ready to search nearby shops
+            </span>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <label for="discovery-area-select" class="sr-only">Select Locality</label>
+            <select
+              id="discovery-area-select"
+              onchange="onDiscoveryAreaChange()"
+              class="rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-700"
+            >
+              <option value="freeganj">Freeganj, Ujjain</option>
+              <option value="mahakal">Mahakal / Tower Chowk, Ujjain</option>
+              <option value="vaishali">Vaishali Nagar, Jaipur</option>
+              <option value="mnit">MNIT, Jaipur</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Search + Radius + Action -->
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div class="sm:col-span-7 lg:col-span-8">
+            <label for="discovery-search-q" class="block text-xs font-semibold text-slate-700 mb-1">
+              Search Product or Shop
+            </label>
+            <input
+              id="discovery-search-q"
+              type="text"
+              placeholder="e.g., Amul Butter, Atta, Rice, Cleanser..."
+              onkeydown="if(event.key==='Enter') runDiscoverySearch()"
+              class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-emerald-700"
+            />
+          </div>
+
+          <div class="sm:col-span-2">
+            <label for="discovery-radius-km" class="block text-xs font-semibold text-slate-700 mb-1">
+              Radius (km)
+            </label>
+            <input
+              id="discovery-radius-km"
+              type="number"
+              min="0.5"
+              max="50"
+              step="0.5"
+              value="5"
+              class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
+            />
+          </div>
+
+          <div class="sm:col-span-3 lg:col-span-2 flex items-end">
+            <button
+              type="button"
+              onclick="runDiscoverySearch()"
+              class="w-full rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-sm font-semibold px-4 py-2.5 transition shadow-2xs"
+            >
+              Search Nearby
+            </button>
+          </div>
+        </div>
+
+        <!-- Category Filter Pills -->
+        <div id="discovery-category-pills" class="mt-4 pt-4 border-t border-slate-100 flex items-center gap-2 overflow-x-auto pb-1"></div>
+      </div>
+
+      <!-- Discovery Results Header -->
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <h2 id="discovery-results-title" class="text-base font-bold text-slate-900">
+            Nearby Products &amp; Shops
+          </h2>
+          <span id="discovery-results-badge" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-200/80 text-slate-700">
+            0 items
+          </span>
+        </div>
+        <p id="discovery-results-meta" class="text-xs text-slate-500">
+          Querying /discovery/nearby
+        </p>
+      </div>
+
+      <!-- Discovery Results Grid -->
+      <div id="discovery-results-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- 4. SHOPKEEPER WORKSPACE (LIVE /SHOPS, /INVENTORY, /SALES, /ENQUIRIES) -->
+    <!-- ===================================================================== -->
+    <section id="view-shopkeeper" class="hidden space-y-6">
+      <!-- Shop & Mode Header -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                Shopkeeper Workspace
+              </span>
+              <span id="sk-shop-status-pill" class="text-xs font-medium px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                No shop loaded
+              </span>
+            </div>
+            <h1 id="sk-shop-heading" class="text-xl sm:text-2xl font-bold text-slate-900 mt-2">
+              Your Shop Workspace
+            </h1>
+            <p id="sk-mode-summary" class="text-sm text-slate-600 mt-1">
+              Connect to your backend shop records or open API &amp; Auth settings to sign in.
+            </p>
+          </div>
+
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <div>
+              <label for="sk-shop-select" class="block text-[11px] font-semibold text-slate-500 mb-1">
+                Shop
+              </label>
+              <select
+                id="sk-shop-select"
+                onchange="onShopkeeperShopChange()"
+                class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 focus:outline-none focus:border-emerald-700"
+              >
+                <option value="">No shops available</option>
+              </select>
+            </div>
+
+            <div>
+              <span class="block text-[11px] font-semibold text-slate-500 mb-1">
+                Mode (Preserves Data)
+              </span>
+              <div class="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+                <button
+                  id="sk-mode-basic-btn"
+                  type="button"
+                  onclick="setShopParticipationMode('basic')"
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-700 hover:text-slate-900"
+                >
+                  Basic
+                </button>
+                <button
+                  id="sk-mode-intel-btn"
+                  type="button"
+                  onclick="setShopParticipationMode('intelligence')"
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-emerald-800 text-white"
+                >
+                  Intelligence
+                </button>
+              </div>
+            </div>
+
+            <div class="flex items-end">
+              <button
+                type="button"
+                onclick="refreshShopkeeperWorkspace()"
+                class="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold px-3.5 py-2.5 transition"
+              >
+                Sync Live Data
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Honest State Banner (Sign-in / Empty / Error) -->
+      <div id="sk-state-banner" class="hidden bg-white rounded-2xl border border-slate-200 p-6 shadow-card"></div>
+
+      <!-- Shopkeeper KPI Summary (Only real shop counts, never fake numbers) -->
+      <div id="sk-kpi-grid" class="grid grid-cols-2 lg:grid-cols-4 gap-4"></div>
+
+      <!-- Shopkeeper Main Columns -->
+      <div id="sk-main-content" class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Left: Quick Stock + Counter Sale + Inventory Table -->
+        <div class="lg:col-span-7 space-y-6">
+          <!-- Inventory Stock Adjustment (Intelligence Mode) -->
+          <div id="sk-stock-card" class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h2 class="text-base sm:text-lg font-bold text-slate-900">Stock Adjustment</h2>
+                <p class="text-xs text-slate-500">
+                  Update item quantities via <code class="bg-slate-100 px-1.5 py-0.5 rounded">/inventory</code>
+                </p>
+              </div>
+              <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-700">
+                Intelligence Mode
+              </span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div class="sm:col-span-6">
+                <label for="sk-stock-item-select" class="block text-xs font-medium text-slate-700 mb-1">
+                  Inventory Item
+                </label>
+                <select
+                  id="sk-stock-item-select"
+                  onchange="updateStockAdjustmentPreview()"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-emerald-700"
+                ></select>
+              </div>
+
+              <div class="sm:col-span-3">
+                <span class="block text-xs font-medium text-slate-700 mb-1">Adjustment</span>
+                <div class="grid grid-cols-3 rounded-xl bg-slate-100 p-0.5 border border-slate-200 text-xs font-semibold">
+                  <button id="sk-adj-add" type="button" onclick="setStockAdjustmentAction('add')" class="py-1.5 rounded-lg bg-emerald-800 text-white">Add</button>
+                  <button id="sk-adj-remove" type="button" onclick="setStockAdjustmentAction('remove')" class="py-1.5 rounded-lg text-slate-700">Rem</button>
+                  <button id="sk-adj-correct" type="button" onclick="setStockAdjustmentAction('correct')" class="py-1.5 rounded-lg text-slate-700">Set</button>
+                </div>
+              </div>
+
+              <div class="sm:col-span-3">
+                <label for="sk-stock-qty" class="block text-xs font-medium text-slate-700 mb-1">
+                  Quantity
+                </label>
+                <input
+                  id="sk-stock-qty"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value="1"
+                  oninput="updateStockAdjustmentPreview()"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-emerald-700"
+                />
+              </div>
+            </div>
+
+            <div class="mt-3 pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="text-xs sm:text-sm text-slate-700">
+                New quantity: <strong id="sk-stock-preview" class="text-slate-900">—</strong>
+              </div>
+              <button
+                type="button"
+                onclick="applyStockAdjustment()"
+                class="rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs sm:text-sm font-semibold px-4 py-2 transition"
+              >
+                Save Stock
+              </button>
+            </div>
+          </div>
+
+          <!-- Counter Sale Entry (POST /sales) -->
+          <div id="sk-sale-card" class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div>
+                <h2 class="text-base sm:text-lg font-bold text-slate-900">Record Counter Sale</h2>
+                <p class="text-xs text-slate-500">
+                  Posts to <code class="bg-slate-100 px-1.5 py-0.5 rounded">POST /sales</code> and refreshes inventory
+                </p>
+              </div>
+              <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                POST /sales
+              </span>
+            </div>
+
+            <form onsubmit="submitCounterSale(event)" class="space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div class="sm:col-span-6">
+                  <label for="sk-sale-item" class="block text-xs font-medium text-slate-700 mb-1">
+                    Inventory Item
+                  </label>
+                  <select
+                    id="sk-sale-item"
+                    onchange="syncCounterSalePrice()"
+                    class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-emerald-700"
+                  ></select>
+                </div>
+
+                <div class="sm:col-span-3">
+                  <label for="sk-sale-qty" class="block text-xs font-medium text-slate-700 mb-1">
+                    Qty Sold
+                  </label>
+                  <input
+                    id="sk-sale-qty"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value="1"
+                    oninput="updateCounterSaleTotal()"
+                    class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-emerald-700"
+                  />
+                </div>
+
+                <div class="sm:col-span-3">
+                  <label for="sk-sale-price" class="block text-xs font-medium text-slate-700 mb-1">
+                    Unit Price (₹)
+                  </label>
+                  <input
+                    id="sk-sale-price"
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    oninput="updateCounterSaleTotal()"
+                    class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-emerald-700"
+                  />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label for="sk-sale-payment" class="block text-xs font-medium text-slate-700 mb-1">
+                    Payment Method
+                  </label>
+                  <select
+                    id="sk-sale-payment"
+                    class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-emerald-700"
+                  >
+                    <option value="CASH">Cash</option>
+                    <option value="UPI">UPI</option>
+                    <option value="CARD">Card</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label for="sk-sale-note" class="block text-xs font-medium text-slate-700 mb-1">
+                    Note (Optional)
+                  </label>
+                  <input
+                    id="sk-sale-note"
+                    type="text"
+                    placeholder="e.g., Walk-in bill"
+                    class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-emerald-700"
+                  />
+                </div>
+              </div>
+
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                <div class="text-sm text-slate-700">
+                  Sale total: <strong id="sk-sale-total" class="text-slate-900">₹0.00</strong>
+                </div>
+                <button
+                  type="submit"
+                  class="rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs sm:text-sm font-semibold px-5 py-2.5 transition"
+                >
+                  Record Sale
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Shop Inventory & Catalogue Table -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card">
+            <h2 class="text-base sm:text-lg font-bold text-slate-900 mb-3">Shop Listings &amp; Inventory</h2>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr class="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                    <th class="py-2.5 pr-3">Product</th>
+                    <th class="py-2.5 px-3">Price</th>
+                    <th id="sk-th-stock" class="py-2.5 px-3">Stock</th>
+                    <th class="py-2.5 pl-3 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody id="sk-listings-tbody" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Enquiries Inbox (GET /enquiries & PATCH /enquiries/{id}/status) -->
+        <div class="lg:col-span-5 space-y-6">
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card">
+            <div class="flex items-center justify-between gap-2 mb-4">
+              <div>
+                <h2 class="text-base sm:text-lg font-bold text-slate-900">Customer Enquiries</h2>
+                <p class="text-xs text-slate-500">
+                  Live inbox from <code class="bg-slate-100 px-1 py-0.5 rounded">GET /enquiries</code>
+                </p>
+              </div>
+              <button
+                type="button"
+                onclick="loadShopkeeperEnquiries()"
+                class="rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-semibold px-3 py-1.5 transition"
+              >
+                Refresh
+              </button>
+            </div>
+            <div id="sk-enquiries-list" class="space-y-3 max-h-[520px] overflow-y-auto pr-1"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- 5. ADMIN CONSOLE (/AUTH/LOGIN, /ADMIN/OVERVIEW, SHOP MODERATION)     -->
+    <!-- ===================================================================== -->
+    <section id="view-admin" class="hidden space-y-6">
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
+              Admin Console
+            </span>
+            <h1 class="text-xl sm:text-2xl font-bold text-slate-900 mt-2">
+              Platform Overview &amp; Shop Moderation
+            </h1>
+            <p class="text-sm text-slate-600 mt-1">
+              Sign in via <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">/auth/login</code> or set a Bearer token, then inspect <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">GET /admin/overview</code>.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onclick="refreshAdminConsole()"
+            class="self-start lg:self-auto rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs sm:text-sm font-semibold px-4 py-2.5 transition"
+          >
+            Refresh Admin Data
+          </button>
+        </div>
+
+        <form onsubmit="submitAdminLogin(event)" class="mt-4 pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+          <div class="sm:col-span-5">
+            <label for="admin-login-email" class="block text-xs font-medium text-slate-700 mb-1">
+              Admin Email / Username
+            </label>
+            <input
+              id="admin-login-email"
+              type="text"
+              placeholder="admin@bazaarradar.local"
+              class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-emerald-700"
+            />
+          </div>
+
+          <div class="sm:col-span-4">
+            <label for="admin-login-password" class="block text-xs font-medium text-slate-700 mb-1">
+              Password
+            </label>
+            <input
+              id="admin-login-password"
+              type="password"
+              placeholder="••••••••"
+              class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:border-emerald-700"
+            />
+          </div>
+
+          <div class="sm:col-span-3">
+            <button
+              type="submit"
+              class="w-full rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold px-4 py-2 transition"
+            >
+              Sign In (/auth/login)
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Honest State Banner for Admin -->
+      <div id="admin-state-banner" class="hidden bg-white rounded-2xl border border-slate-200 p-6 shadow-card"></div>
+
+      <!-- Admin Overview Metrics -->
+      <div id="admin-metrics-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4"></div>
+
+      <!-- Shop Status Moderation Table -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card">
+        <h2 class="text-base sm:text-lg font-bold text-slate-900 mb-1">Shop Moderation</h2>
+        <p class="text-xs text-slate-500 mb-4">
+          Updates shop status via <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">PATCH /admin/shops/{shop_id}/status</code>
+        </p>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                <th class="py-3 pr-4">Shop</th>
+                <th class="py-3 px-4">Locality</th>
+                <th class="py-3 px-4">Mode</th>
+                <th class="py-3 px-4">Status</th>
+                <th class="py-3 pl-4 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="admin-shops-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ======================================================================= -->
+  <!-- SHOP DETAILS MODAL                                                      -->
+  <!-- ======================================================================= -->
+  <div id="modal-shop-details" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-900/50 p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full max-h-[88vh] overflow-y-auto shadow-drawer">
+      <div class="sticky top-0 bg-white border-b border-slate-100 px-6 py-4 flex items-center justify-between">
+        <div>
+          <h3 id="shop-detail-title" class="text-lg font-bold text-slate-900">Shop Details</h3>
+          <p id="shop-detail-subtitle" class="text-xs text-slate-500"></p>
+        </div>
+        <button
+          type="button"
+          onclick="closeShopDetailsModal()"
+          class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition"
+          aria-label="Close modal"
+        >
+          ✕
+        </button>
+      </div>
+      <div id="shop-detail-body" class="p-6 space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- GUEST ENQUIRY MODAL (POST /enquiries)                                   -->
+  <!-- ======================================================================= -->
+  <div id="modal-enquiry" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-900/50 p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 max-w-md w-full shadow-drawer overflow-hidden">
+      <div class="bg-white border-b border-slate-100 px-6 py-4 flex items-center justify-between">
+        <div>
+          <h3 class="text-lg font-bold text-slate-900">Send Enquiry</h3>
+          <p id="enquiry-context-label" class="text-xs text-slate-500 mt-0.5">
+            No account needed to message the shop
+          </p>
+        </div>
+        <button
+          type="button"
+          onclick="closeEnquiryModal()"
+          class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition"
+          aria-label="Close enquiry modal"
+        >
+          ✕
+        </button>
+      </div>
+
+      <form onsubmit="submitEnquiryForm(event)" class="p-6 space-y-4">
+        <input id="enquiry-shop-id" type="hidden" />
+        <input id="enquiry-variant-id" type="hidden" />
+
+        <div>
+          <label for="enquiry-customer-name" class="block text-xs font-medium text-slate-700 mb-1">
+            Your Name *
+          </label>
+          <input
+            id="enquiry-customer-name"
+            type="text"
+            required
+            placeholder="e.g., Rohan Verma"
+            class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-700"
+          />
+        </div>
+
+        <div>
+          <label for="enquiry-customer-phone" class="block text-xs font-medium text-slate-700 mb-1">
+            Phone (Optional)
+          </label>
+          <input
+            id="enquiry-customer-phone"
+            type="tel"
+            placeholder="e.g., +91 98260 11223"
+            class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-700"
+          />
+        </div>
+
+        <div>
+          <label for="enquiry-message-text" class="block text-xs font-medium text-slate-700 mb-1">
+            Message *
+          </label>
+          <textarea
+            id="enquiry-message-text"
+            rows="3"
+            required
+            placeholder="Is this item available today and what is the price?"
+            class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-700"
+          ></textarea>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onclick="closeEnquiryModal()"
+            class="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold px-4 py-2 transition"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            class="rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs sm:text-sm font-semibold px-5 py-2 transition"
+          >
+            Send Enquiry
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- CLIENT APPLICATION LOGIC                                              -->
+  <!-- ======================================================================= -->
+  <script>
+    const appState = {
+      currentView: 'role_gate', // 'role_gate' | 'customer_setup' | 'customer_discovery' | 'shopkeeper' | 'admin'
+      connectionMode: 'live_only', // 'live_only' | 'sample_preview'
+      apiReachable: false,
+      selectedCategory: 'All',
+      stockAdjustmentAction: 'add', // 'add' | 'remove' | 'correct'
+      customerProfile: {
+        name: '',
+        phone: '',
+      },
+      categories: ['All', 'Grocery', 'Cosmetics', 'Electronics', 'Clothing', 'Stationery'],
+      presets: {
+        freeganj: { label: 'Freeganj, Ujjain', lat: 23.1765, lng: 75.7885, radiusKm: 5 },
+        mahakal: { label: 'Mahakal / Tower Chowk, Ujjain', lat: 23.1828, lng: 75.7682, radiusKm: 5 },
+        vaishali: { label: 'Vaishali Nagar, Jaipur', lat: 26.9116, lng: 75.7397, radiusKm: 6 },
+        mnit: { label: 'MNIT, Jaipur', lat: 26.8639, lng: 75.8105, radiusKm: 6 },
+      },
+      // Live backend state (never filled with hardcoded fake numbers in live mode)
+      shops: [],
+      activeShopId: '',
+      inventoryItems: [],
+      enquiries: [],
+      adminOverview: null,
+      adminShops: [],
+    };
+
+    // Sample dataset used strictly when "Sample Preview" is explicitly toggled in API & Auth
+    const SAMPLE_PREVIEW_SHOPS = [
+      {
+        id: 'sample-shop-1',
+        name: 'Jay Krishna Traders',
+        area: 'Freeganj, Ujjain',
+        phone: '+91 98270 11223',
+        status: 'ACTIVE',
+        mode: 'intelligence',
+        items: [
+          {
+            id: 'sample-inv-1',
+            shop_id: 'sample-shop-1',
+            variant_id: 'sample-var-1',
+            product_name: 'Amul Butter 100g',
+            category: 'Grocery',
+            selling_price: 58,
+            stock_quantity: 18,
+            min_stock: 6,
+            availability_known: true,
+          },
+          {
+            id: 'sample-inv-2',
+            shop_id: 'sample-shop-1',
+            variant_id: 'sample-var-2',
+            product_name: 'Aashirvaad Atta 5kg',
+            category: 'Grocery',
+            selling_price: 238,
+            stock_quantity: 4,
+            min_stock: 8,
+            availability_known: true,
+          },
+        ],
+      },
+      {
+        id: 'sample-shop-2',
+        name: 'PinkCity Daily Store',
+        area: 'Vaishali Nagar, Jaipur',
+        phone: '+91 98290 33118',
+        status: 'ACTIVE',
+        mode: 'basic',
+        items: [
+          {
+            id: 'sample-inv-3',
+            shop_id: 'sample-shop-2',
+            variant_id: 'sample-var-3',
+            product_name: 'Cetaphil Gentle Cleanser 125ml',
+            category: 'Cosmetics',
+            selling_price: 345,
+            stock_quantity: null,
+            min_stock: null,
+            availability_known: false,
+          },
+        ],
+      },
+    ];
+
+    // =======================================================================
+    // TOAST, AUTH & API HELPERS
+    // =======================================================================
+    function showToast(message, variant = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const toast = document.createElement('div');
+      const tone =
+        variant === 'success'
+          ? 'bg-emerald-900 text-white border-emerald-700'
+          : variant === 'error'
+          ? 'bg-rose-900 text-white border-rose-700'
+          : 'bg-slate-900 text-white border-slate-700';
+
+      toast.className = `pointer-events-auto border rounded-xl px-4 py-3 text-xs sm:text-sm font-medium shadow-lg transition-all duration-200 ${tone}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-1');
+        setTimeout(() => toast.remove(), 220);
+      }, 3200);
+    }
+
+    function toggleApiSettingsDrawer() {
+      const drawer = document.getElementById('api-settings-drawer');
+      if (drawer) drawer.classList.toggle('hidden');
+    }
+
+    function getBaseUrl() {
+      const el = document.getElementById('api-base-url');
+      const raw = (el ? el.value : 'http://127.0.0.1:8000').trim();
+      return (raw || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+    }
+
+    function getBearerToken() {
+      const el = document.getElementById('api-bearer-token');
+      return el ? el.value.trim() : '';
+    }
+
+    function setBearerToken(token) {
+      const el = document.getElementById('api-bearer-token');
+      if (el) el.value = token || '';
+      onBearerTokenChanged();
+    }
+
+    function clearBearerToken() {
+      setBearerToken('');
+      showToast('Bearer token cleared', 'info');
+    }
+
+    function onBearerTokenChanged() {
+      if (appState.currentView === 'shopkeeper') {
+        refreshShopkeeperWorkspace();
+      } else if (appState.currentView === 'admin') {
+        refreshAdminConsole();
+      }
+    }
+
+    function getAuthHeaders() {
+      const headers = { 'Content-Type': 'application/json' };
+      const token = getBearerToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+      return headers;
+    }
+
+    function setConnectionStatus(reachable, customLabel = null) {
+      appState.apiReachable = Boolean(reachable);
+      const dot = document.getElementById('api-status-dot');
+      const text = document.getElementById('api-status-text');
+      if (!dot || !text) return;
+
+      if (customLabel) {
+        dot.className = 'w-2 h-2 rounded-full bg-sky-500';
+        text.textContent = customLabel;
+        return;
+      }
+
+      if (reachable) {
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        text.textContent = 'API Connected';
+      } else {
+        dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+        text.textContent = 'API & Auth';
+      }
+    }
+
+    function setConnectionMode(mode) {
+      appState.connectionMode = mode === 'sample_preview' ? 'sample_preview' : 'live_only';
+      const liveBtn = document.getElementById('conn-mode-live');
+      const prevBtn = document.getElementById('conn-mode-preview');
+
+      if (liveBtn && prevBtn) {
+        if (appState.connectionMode === 'live_only') {
+          liveBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium transition bg-emerald-700 text-white';
+          prevBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium transition text-slate-300 hover:text-white';
+        } else {
+          prevBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium transition bg-emerald-700 text-white';
+          liveBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium transition text-slate-300 hover:text-white';
+        }
+      }
+
+      if (appState.connectionMode === 'sample_preview') {
+        setConnectionStatus(false, 'Sample Preview');
+        loadSamplePreviewData();
+        showToast('Sample Preview enabled for UI inspection', 'info');
+      } else {
+        testApiConnection(false);
+        if (appState.currentView === 'customer_discovery') runDiscoverySearch();
+        if (appState.currentView === 'shopkeeper') refreshShopkeeperWorkspace();
+        if (appState.currentView === 'admin') refreshAdminConsole();
+      }
+    }
+
+    function loadSamplePreviewData() {
+      appState.shops = SAMPLE_PREVIEW_SHOPS.map((s) => ({ ...s, items: s.items.map((i) => ({ ...i })) }));
+      appState.activeShopId = appState.shops[0]?.id || '';
+      appState.inventoryItems = appState.shops.flatMap((s) => s.items);
+      appState.enquiries = [
+        {
+          id: 'sample-enq-1',
+          shop_id: 'sample-shop-1',
+          customer_name: 'Siddharth Joshi',
+          customer_phone: '+91 98261 90876',
+          message: 'Is Aashirvaad Atta 5kg available for pickup at 6 PM?',
+          status: 'OPEN',
+          created_at: '10 mins ago',
+        },
+      ];
+      appState.adminShops = appState.shops.map((s) => ({ ...s }));
+      appState.adminOverview = {
+        total_shops: appState.shops.length,
+        active_shops: appState.shops.filter((s) => s.status === 'ACTIVE').length,
+        total_inventory_items: appState.inventoryItems.length,
+        open_enquiries: appState.enquiries.filter((e) => e.status === 'OPEN').length,
+      };
+
+      if (appState.currentView === 'shopkeeper') renderShopkeeperWorkspace();
+      if (appState.currentView === 'admin') renderAdminWorkspace();
+    }
+
+    async function testApiConnection(showFeedback = true) {
+      if (appState.connectionMode === 'sample_preview') {
+        setConnectionStatus(false, 'Sample Preview');
+        if (showFeedback) showToast('Currently in Sample Preview mode.', 'info');
+        return false;
+      }
+
+      const baseUrl = getBaseUrl();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+
+      try {
+        const res = await fetch(`${baseUrl}/health`, { signal: controller.signal });
+        clearTimeout(timer);
+        if (res.ok) {
+          setConnectionStatus(true);
+          if (showFeedback) showToast(`Connected to ${baseUrl}`, 'success');
+          return true;
+        }
+        setConnectionStatus(false);
+        if (showFeedback) showToast('Backend health check did not return OK.', 'error');
+        return false;
+      } catch (_err) {
+        clearTimeout(timer);
+        setConnectionStatus(false);
+        if (showFeedback) showToast('Could not reach backend server.', 'error');
+        return false;
+      }
+    }
+
+    async function requestApi(path, options = {}) {
+      const url = `${getBaseUrl()}${path}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+
+      try {
+        const res = await fetch(url, {
+          ...options,
+          headers: {
+            ...getAuthHeaders(),
+            ...(options.headers || {}),
+          },
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+
+        let parsed = null;
+        try {
+          parsed = await res.json();
+        } catch (_jsonErr) {
+          parsed = null;
+        }
+
+        if (!res.ok) {
+          const detail =
+            parsed && (parsed.detail || parsed.message)
+              ? typeof parsed.detail === 'string'
+                ? parsed.detail
+                : parsed.message
+              : `Request failed (${res.status})`;
+          return { ok: false, status: res.status, error: detail, data: parsed };
+        }
+
+        setConnectionStatus(true);
+        return { ok: true, status: res.status, data: parsed, error: null };
+      } catch (_err) {
+        clearTimeout(timer);
+        setConnectionStatus(false);
+        return { ok: false, status: 0, error: 'Backend server unreachable', data: null };
+      }
+    }
+
+    async function performLogin(email, password) {
+      if (!email || !password) {
+        showToast('Enter both email/username and password.', 'error');
+        return false;
+      }
+
+      const res = await requestApi('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password, username: email }),
+      });
+
+      if (!res.ok || !res.data) {
+        showToast(res.error || 'Sign-in failed.', 'error');
+        return false;
+      }
+
+      const token = res.data.access_token || res.data.token || '';
+      if (!token) {
+        showToast('Login succeeded without a token field.', 'error');
+        return false;
+      }
+
+      setBearerToken(token);
+      showToast('Signed in and token applied.', 'success');
+      return true;
+    }
+
+    async function submitQuickLogin(event) {
+      event.preventDefault();
+      const email = (document.getElementById('quick-login-email')?.value || '').trim();
+      const password = (document.getElementById('quick-login-password')?.value || '').trim();
+      await performLogin(email, password);
+    }
+
+    function escapeInlineJs(str) {
+      return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+
+    // =======================================================================
+    // ROLE NAVIGATION & CUSTOMER DISCOVERY FLOW
+    // =======================================================================
+    function showView(viewKey) {
+      appState.currentView = viewKey;
+      const views = {
+        role_gate: 'view-role-gate',
+        customer_setup: 'view-customer-setup',
+        customer_discovery: 'view-customer-discovery',
+        shopkeeper: 'view-shopkeeper',
+        admin: 'view-admin',
+      };
+
+      Object.entries(views).forEach(([key, elId]) => {
+        const el = document.getElementById(elId);
+        if (el) el.classList.toggle('hidden', key !== viewKey);
+      });
+
+      const switchBtn = document.getElementById('btn-switch-role');
+      const rolePill = document.getElementById('active-role-pill');
+      if (switchBtn) {
+        switchBtn.classList.toggle('hidden', viewKey === 'role_gate');
+        switchBtn.classList.toggle('inline-flex', viewKey !== 'role_gate');
+      }
+
+      const labels = {
+        role_gate: 'Choose Role',
+        customer_setup: 'Customer Setup',
+        customer_discovery: 'Customer Discovery',
+        shopkeeper: 'Shopkeeper Workspace',
+        admin: 'Admin Console',
+      };
+      if (rolePill) rolePill.textContent = labels[viewKey] || 'BazaarRadar';
+    }
+
+    function returnToRoleGate() {
+      showView('role_gate');
+    }
+
+    function enterCustomerFlow() {
+      showView('customer_setup');
+      detectLocation(true);
+    }
+
+    function enterShopkeeperFlow() {
+      showView('shopkeeper');
+      if (appState.connectionMode === 'sample_preview') {
+        loadSamplePreviewData();
+      } else {
+        refreshShopkeeperWorkspace();
+      }
+    }
+
+    function enterAdminFlow() {
+      showView('admin');
+      if (appState.connectionMode === 'sample_preview') {
+        loadSamplePreviewData();
+      } else {
+        refreshAdminConsole();
+      }
+    }
+
+    function setCoordinates(lat, lng, labelText, subText = '') {
+      const latNum = Number(lat);
+      const lngNum = Number(lng);
+      const safeLat = Number.isFinite(latNum) ? latNum.toFixed(4) : '23.1765';
+      const safeLng = Number.isFinite(lngNum) ? lngNum.toFixed(4) : '75.7885';
+
+      const latEl = document.getElementById('discovery-lat');
+      const lngEl = document.getElementById('discovery-lng');
+      if (latEl) latEl.value = safeLat;
+      if (lngEl) lngEl.value = safeLng;
+
+      const discLabel = document.getElementById('discovery-location-label');
+      if (discLabel) discLabel.textContent = labelText;
+
+      const discSub = document.getElementById('discovery-location-sub');
+      if (discSub && subText) discSub.textContent = subText;
+
+      const setupPreview = document.getElementById('setup-selected-location-preview');
+      if (setupPreview) setupPreview.textContent = `Selected location: ${labelText}`;
+    }
+
+    function onSetupAreaChange() {
+      const key = document.getElementById('setup-area-select')?.value || 'freeganj';
+      const preset = appState.presets[key] || appState.presets.freeganj;
+      setCoordinates(preset.lat, preset.lng, `Near ${preset.label}`, 'Locality selected');
+    }
+
+    function onDiscoveryAreaChange() {
+      const key = document.getElementById('discovery-area-select')?.value || 'freeganj';
+      applyLocationPreset(key);
+    }
+
+    function applyLocationPreset(presetKey) {
+      const preset = appState.presets[presetKey];
+      if (!preset) return;
+
+      const radEl = document.getElementById('discovery-radius-km');
+      if (radEl) radEl.value = String(preset.radiusKm);
+
+      const setupSel = document.getElementById('setup-area-select');
+      if (setupSel) setupSel.value = presetKey;
+
+      const discSel = document.getElementById('discovery-area-select');
+      if (discSel) discSel.value = presetKey;
+
+      setCoordinates(
+        preset.lat,
+        preset.lng,
+        `Near ${preset.label}`,
+        `Within ${preset.radiusKm} km`
+      );
+
+      if (appState.currentView === 'customer_discovery') {
+        runDiscoverySearch();
+      }
+    }
+
+    function detectLocation(silent = false) {
+      const gpsStatus = document.getElementById('setup-gps-status');
+      if (gpsStatus) gpsStatus.textContent = 'Detecting GPS...';
+
+      if (!navigator.geolocation) {
+        if (gpsStatus) gpsStatus.textContent = 'GPS not supported — using selected area';
+        if (!silent) showToast('Geolocation is not supported in this browser.', 'info');
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setCoordinates(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            'Near Your Current GPS Location',
+            'Using device GPS'
+          );
+          if (gpsStatus) gpsStatus.textContent = 'GPS location ready';
+          if (!silent) {
+            showToast('Updated location from GPS', 'success');
+            if (appState.currentView === 'customer_discovery') runDiscoverySearch();
+          }
+        },
+        () => {
+          if (gpsStatus) gpsStatus.textContent = 'GPS off — using selected area';
+          if (!silent) showToast('Location permission denied; using selected area.', 'info');
+        },
+        { enableHighAccuracy: false, timeout: 4500, maximumAge: 60000 }
+      );
+    }
+
+    function readCustomerProfileInputs() {
+      appState.customerProfile.name = (document.getElementById('customer-profile-name')?.value || '').trim();
+      appState.customerProfile.phone = (document.getElementById('customer-profile-phone')?.value || '').trim();
+    }
+
+    function confirmCustomerSetupAndBrowse() {
+      readCustomerProfileInputs();
+      showView('customer_discovery');
+      renderDiscoveryCategories();
+      runDiscoverySearch();
+    }
+
+    function skipToCustomerDiscovery() {
+      showView('customer_discovery');
+      renderDiscoveryCategories();
+      runDiscoverySearch();
+    }
+
+    function renderDiscoveryCategories() {
+      const wrap = document.getElementById('discovery-category-pills');
+      if (!wrap) return;
+
+      wrap.innerHTML = appState.categories
+        .map((cat) => {
+          const active = appState.selectedCategory === cat;
+          const cls = active
+            ? 'bg-emerald-800 text-white border-emerald-800'
+            : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/50';
+          return `
+            <button
+              type="button"
+              onclick="selectDiscoveryCategory('${escapeInlineJs(cat)}')"
+              class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${cls}"
+            >
+              ${cat}
+            </button>
+          `;
+        })
+        .join('');
+    }
+
+    function selectDiscoveryCategory(category) {
+      appState.selectedCategory = category;
+      renderDiscoveryCategories();
+      runDiscoverySearch();
+    }
+
+    /**
+     * Honest availability resolver:
+     * Unknown or unshared stock is never shown as "Out of stock".
+     */
+    function resolveAvailabilityBadge(item) {
+      const known = item && item.availability_known === true;
+      const qty =
+        item && item.stock_quantity !== null && item.stock_quantity !== undefined
+          ? Number(item.stock_quantity)
+          : null;
+
+      if (!known || qty === null || Number.isNaN(qty)) {
+        return {
+          label: 'Availability unknown',
+          cls: 'bg-slate-100 text-slate-700 border-slate-200',
+        };
+      }
+      if (qty <= 0) {
+        return {
+          label: 'Out of stock',
+          cls: 'bg-rose-50 text-rose-700 border-rose-200',
+        };
+      }
+      const minThreshold =
+        item.min_stock !== null && item.min_stock !== undefined ? Number(item.min_stock) : 5;
+      if (qty <= minThreshold) {
+        return {
+          label: `Limited stock (${qty} left)`,
+          cls: 'bg-amber-50 text-amber-800 border-amber-200',
+        };
+      }
+      return {
+        label: `Available (${qty})`,
+        cls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+      };
+    }
+
+    function normalizeDiscoveryRow(raw) {
+      const stockQty =
+        raw.stock_quantity !== undefined && raw.stock_quantity !== null
+          ? Number(raw.stock_quantity)
+          : raw.quantity !== undefined && raw.quantity !== null
+          ? Number(raw.quantity)
+          : null;
+
+      const availabilityKnown =
+        typeof raw.availability_known === 'boolean'
+          ? raw.availability_known
+          : stockQty !== null && !Number.isNaN(stockQty);
+
+      const priceVal =
+        raw.selling_price !== undefined && raw.selling_price !== null
+          ? Number(raw.selling_price)
+          : raw.price !== undefined && raw.price !== null
+          ? Number(raw.price)
+          : null;
+
+      return {
+        shop_id: raw.shop_id || raw.id || '',
+        shop_name: raw.shop_name || raw.name || 'Local Shop',
+        shop_area: raw.shop_area || raw.area || raw.address || '',
+        shop_phone: raw.shop_phone || raw.phone || '',
+        distance_meters:
+          raw.distance_meters !== undefined && raw.distance_meters !== null
+            ? Number(raw.distance_meters)
+            : null,
+        inventory_id: raw.inventory_id || raw.id || '',
+        variant_id: raw.variant_id || '',
+        product_name: raw.product_name || raw.name || 'Product',
+        category: raw.category || 'General',
+        selling_price: Number.isFinite(priceVal) ? priceVal : null,
+        stock_quantity: stockQty !== null && Number.isFinite(stockQty) ? stockQty : null,
+        min_stock: raw.min_stock !== undefined && raw.min_stock !== null ? Number(raw.min_stock) : 5,
+        availability_known: availabilityKnown,
+        last_verified: raw.last_verified || raw.updated_at || '',
+      };
+    }
+
+    async function runDiscoverySearch() {
+      const q = (document.getElementById('discovery-search-q')?.value || '').trim();
+      const lat = parseFloat(document.getElementById('discovery-lat')?.value || '23.1765') || 23.1765;
+      const lng = parseFloat(document.getElementById('discovery-lng')?.value || '75.7885') || 75.7885;
+      const radiusKm = parseFloat(document.getElementById('discovery-radius-km')?.value || '5') || 5;
+      const category = appState.selectedCategory;
+
+      const grid = document.getElementById('discovery-results-grid');
+      const badge = document.getElementById('discovery-results-badge');
+      const meta = document.getElementById('discovery-results-meta');
+
+      if (grid) {
+        grid.innerHTML = `
+          <div class="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+            Searching nearby shops...
+          </div>
+        `;
+      }
+
+      if (appState.connectionMode === 'sample_preview') {
+        const rows = [];
+        appState.shops.forEach((shop) => {
+          if (shop.status === 'SUSPENDED') return;
+          shop.items.forEach((it) => {
+            const matchesCat = category === 'All' || it.category === category;
+            const matchesQ =
+              !q ||
+              it.product_name.toLowerCase().includes(q.toLowerCase()) ||
+              shop.name.toLowerCase().includes(q.toLowerCase());
+            if (matchesCat && matchesQ) {
+              rows.push(
+                normalizeDiscoveryRow({
+                  shop_id: shop.id,
+                  shop_name: shop.name,
+                  shop_area: shop.area,
+                  shop_phone: shop.phone,
+                  distance_meters: 350,
+                  inventory_id: it.id,
+                  variant_id: it.variant_id,
+                  product_name: it.product_name,
+                  category: it.category,
+                  selling_price: it.selling_price,
+                  stock_quantity: it.stock_quantity,
+                  min_stock: it.min_stock,
+                  availability_known: it.availability_known,
+                })
+              );
+            }
+          });
+        });
+        renderDiscoveryGrid(rows, q, radiusKm, false);
+        return;
+      }
+
+      const params = new URLSearchParams({
+        lat: String(lat),
+        lng: String(lng),
+        radius_km: String(radiusKm),
+      });
+      if (q) params.set('q', q);
+      if (category && category !== 'All') params.set('category', category);
+
+      const res = await requestApi(`/discovery/nearby?${params.toString()}`, { method: 'GET' });
+      if (!res.ok) {
+        if (badge) badge.textContent = '0 items';
+        if (meta) meta.textContent = res.error || 'Could not load nearby results';
+        if (grid) {
+          grid.innerHTML = `
+            <div class="col-span-full bg-white rounded-2xl border border-rose-200 p-8 text-center">
+              <p class="text-base font-bold text-slate-900">Unable to reach /discovery/nearby</p>
+              <p class="text-sm text-slate-600 mt-1">${res.error || 'Check that your FastAPI server is running.'}</p>
+              <div class="mt-4 flex justify-center gap-2">
+                <button
+                  type="button"
+                  onclick="runDiscoverySearch()"
+                  class="rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold px-4 py-2 transition"
+                >
+                  Retry Search
+                </button>
+                <button
+                  type="button"
+                  onclick="toggleApiSettingsDrawer()"
+                  class="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold px-4 py-2 transition"
+                >
+                  API Settings
+                </button>
+              </div>
+            </div>
+          `;
+        }
+        return;
+      }
+
+      const list = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data?.items)
+        ? res.data.items
+        : Array.isArray(res.data?.results)
+        ? res.data.results
+        : [];
+
+      renderDiscoveryGrid(list.map(normalizeDiscoveryRow), q, radiusKm, true);
+    }
+
+    function renderDiscoveryGrid(items, q, radiusKm, isLive) {
+      const grid = document.getElementById('discovery-results-grid');
+      const badge = document.getElementById('discovery-results-badge');
+      const title = document.getElementById('discovery-results-title');
+      const meta = document.getElementById('discovery-results-meta');
+
+      if (badge) badge.textContent = `${items.length} ${items.length === 1 ? 'item' : 'items'}`;
+      if (title) title.textContent = q ? `Results for "${q}"` : 'Nearby Products & Shops';
+      if (meta) {
+        meta.textContent = isLive
+          ? `Live results within ${radiusKm} km`
+          : `Sample preview within ${radiusKm} km`;
+      }
+
+      if (!grid) return;
+
+      if (!items.length) {
+        grid.innerHTML = `
+          <div class="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center">
+            <p class="text-base font-bold text-slate-900">No matching products found nearby</p>
+            <p class="text-sm text-slate-500 mt-1">
+              Try another keyword, select "All" categories, or expand the search radius.
+            </p>
+            <button
+              type="button"
+              onclick="resetDiscoveryFilters()"
+              class="mt-4 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold px-4 py-2 transition"
+            >
+              Reset Filters
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      grid.innerHTML = items
+        .map((row) => {
+          const distText =
+            row.distance_meters !== null && !Number.isNaN(row.distance_meters)
+              ? row.distance_meters < 1000
+                ? `${Math.round(row.distance_meters)} m away`
+                : `${(row.distance_meters / 1000).toFixed(1)} km away`
+              : 'Nearby';
+
+          const priceHtml =
+            row.selling_price !== null
+              ? `<span class="text-lg font-bold text-slate-900">₹${Number(row.selling_price).toLocaleString('en-IN')}</span>`
+              : `<span class="text-xs font-medium text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg">Price not shared</span>`;
+
+          const avail = resolveAvailabilityBadge(row);
+
+          return `
+            <article class="bg-white rounded-2xl border border-slate-200 hover:border-emerald-300 p-5 shadow-card flex flex-col justify-between gap-4 transition">
+              <div class="space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    ${row.category}
+                  </span>
+                  <span class="text-xs font-medium text-slate-500 shrink-0">${distText}</span>
+                </div>
+
+                <div>
+                  <h3 class="text-base font-bold text-slate-900">${row.product_name}</h3>
+                  <button
+                    type="button"
+                    onclick="openShopDetailsModal('${escapeInlineJs(row.shop_id)}', '${escapeInlineJs(row.shop_name)}', '${escapeInlineJs(row.shop_area)}', '${escapeInlineJs(row.shop_phone)}')"
+                    class="text-xs font-semibold text-emerald-800 hover:underline mt-1 text-left"
+                  >
+                    ${row.shop_name}
+                  </button>
+                  <p class="text-xs text-slate-500">${row.shop_area}</p>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  ${priceHtml}
+                  <span class="text-xs font-medium px-2.5 py-1 rounded-full border ${avail.cls}">${avail.label}</span>
+                </div>
+              </div>
+
+              <div class="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                <span class="text-[11px] text-slate-500">${row.last_verified ? `Verified ${row.last_verified}` : 'Local shop'}</span>
+                <div class="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onclick="openShopDetailsModal('${escapeInlineJs(row.shop_id)}', '${escapeInlineJs(row.shop_name)}', '${escapeInlineJs(row.shop_area)}', '${escapeInlineJs(row.shop_phone)}')"
+                    class="rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold px-3 py-1.5 transition"
+                  >
+                    Shop
+                  </button>
+                  <button
+                    type="button"
+                    onclick="openEnquiryModal('${escapeInlineJs(row.shop_id)}', '${escapeInlineJs(row.variant_id)}', '${escapeInlineJs(row.product_name)}', '${escapeInlineJs(row.shop_name)}')"
+                    class="rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold px-3 py-1.5 transition"
+                  >
+                    Enquire
+                  </button>
+                </div>
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+    }
+
+    function resetDiscoveryFilters() {
+      appState.selectedCategory = 'All';
+      const qEl = document.getElementById('discovery-search-q');
+      const radEl = document.getElementById('discovery-radius-km');
+      if (qEl) qEl.value = '';
+      if (radEl) radEl.value = '10';
+      renderDiscoveryCategories();
+      runDiscoverySearch();
+    }
+
+    function openShopDetailsModal(shopId, shopName, shopArea, shopPhone) {
+      const titleEl = document.getElementById('shop-detail-title');
+      const subEl = document.getElementById('shop-detail-subtitle');
+      const bodyEl = document.getElementById('shop-detail-body');
+
+      if (titleEl) titleEl.textContent = shopName || 'Shop Details';
+      if (subEl) subEl.textContent = shopArea || 'Local Store';
+
+      if (bodyEl) {
+        bodyEl.innerHTML = `
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs sm:text-sm">
+            <div>
+              <span class="text-slate-500 block text-xs">Locality / Address</span>
+              <span class="font-medium text-slate-900">${shopArea || 'Not listed'}</span>
+            </div>
+            <div>
+              <span class="text-slate-500 block text-xs">Contact</span>
+              <span class="font-medium text-slate-900">${shopPhone || 'Send an enquiry to connect'}</span>
+            </div>
+          </div>
+          <div class="flex justify-end">
+            <button
+              type="button"
+              onclick="closeShopDetailsModal(); openEnquiryModal('${escapeInlineJs(shopId)}', '', '', '${escapeInlineJs(shopName)}')"
+              class="rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs sm:text-sm font-semibold px-4 py-2 transition"
+            >
+              Send Enquiry to Shop
+            </button>
+          </div>
+        `;
+      }
+
+      const modal = document.getElementById('modal-shop-details');
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+    }
+
+    function closeShopDetailsModal() {
+      const modal = document.getElementById('modal-shop-details');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+    }
+
+    function openEnquiryModal(shopId, variantId = '', productName = '', shopName = '') {
+      readCustomerProfileInputs();
+      const shopInput = document.getElementById('enquiry-shop-id');
+      const varInput = document.getElementById('enquiry-variant-id');
+      const ctxEl = document.getElementById('enquiry-context-label');
+      const nameEl = document.getElementById('enquiry-customer-name');
+      const phoneEl = document.getElementById('enquiry-customer-phone');
+      const msgEl = document.getElementById('enquiry-message-text');
+
+      if (shopInput) shopInput.value = shopId;
+      if (varInput) varInput.value = variantId;
+      if (ctxEl) {
+        ctxEl.textContent = productName
+          ? `Regarding "${productName}" at ${shopName || 'shop'}`
+          : `Regarding ${shopName || 'this shop'}`;
+      }
+      if (nameEl && appState.customerProfile.name) nameEl.value = appState.customerProfile.name;
+      if (phoneEl && appState.customerProfile.phone) phoneEl.value = appState.customerProfile.phone;
+      if (msgEl) {
+        msgEl.value = productName
+          ? `Hi, is "${productName}" available right now and what is the price?`
+          : '';
+      }
+
+      const modal = document.getElementById('modal-enquiry');
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+    }
+
+    function closeEnquiryModal() {
+      const modal = document.getElementById('modal-enquiry');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+    }
+
+    async function submitEnquiryForm(event) {
+      event.preventDefault();
+      const shopId = (document.getElementById('enquiry-shop-id')?.value || '').trim();
+      const variantId = (document.getElementById('enquiry-variant-id')?.value || '').trim() || null;
+      const customerName = (document.getElementById('enquiry-customer-name')?.value || '').trim();
+      const customerPhone = (document.getElementById('enquiry-customer-phone')?.value || '').trim() || null;
+      const message = (document.getElementById('enquiry-message-text')?.value || '').trim();
+
+      if (!shopId || !customerName || !message) {
+        showToast('Please enter your name and message.', 'error');
+        return;
+      }
+
+      const payload = {
+        shop_id: shopId,
+        variant_id: variantId,
+        customer_name: customerName,
+        customer_phone: customerPhone,
+        message,
+      };
+
+      const res = await requestApi('/enquiries', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        showToast(res.error || 'Could not send enquiry.', 'error');
+        return;
+      }
+
+      closeEnquiryModal();
+      showToast('Enquiry sent to the shop.', 'success');
+      if (appState.currentView === 'shopkeeper') {
+        loadShopkeeperEnquiries();
+      }
+    }
+
+    // =======================================================================
+    // SHOPKEEPER WORKSPACE (LIVE /SHOPS, /INVENTORY, /SALES, /ENQUIRIES)
+    // =======================================================================
+    function getActiveShop() {
+      return appState.shops.find((s) => String(s.id) === String(appState.activeShopId)) || null;
+    }
+
+    function getActiveShopInventory() {
+      const shop = getActiveShop();
+      if (!shop) return [];
+      return appState.inventoryItems.filter((item) => String(item.shop_id) === String(shop.id));
+    }
+
+    function setShopkeeperStateBanner(type, title, description, actionLabel = '', actionFn = null) {
+      const banner = document.getElementById('sk-state-banner');
+      if (!banner) return;
+
+      if (!type) {
+        banner.classList.add('hidden');
+        banner.innerHTML = '';
+        return;
+      }
+
+      const borderTone =
+        type === 'error'
+          ? 'border-rose-200 bg-rose-50/40'
+          : type === 'auth'
+          ? 'border-amber-200 bg-amber-50/40'
+          : 'border-slate-200 bg-white';
+
+      banner.className = `rounded-2xl border ${borderTone} p-6 shadow-card`;
+      banner.classList.remove('hidden');
+      banner.innerHTML = `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">${title}</h2>
+            <p class="text-sm text-slate-600 mt-1">${description}</p>
+          </div>
+          ${
+            actionLabel
+              ? `<button id="sk-banner-action-btn" type="button" class="shrink-0 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs sm:text-sm font-semibold px-4 py-2.5 transition">${actionLabel}</button>`
+              : ''
+          }
+        </div>
+      `;
+
+      if (actionLabel && typeof actionFn === 'function') {
+        document.getElementById('sk-banner-action-btn')?.addEventListener('click', actionFn);
+      }
+    }
+
+    async function refreshShopkeeperWorkspace() {
+      if (appState.connectionMode === 'sample_preview') {
+        loadSamplePreviewData();
+        return;
+      }
+
+      if (!getBearerToken()) {
+        appState.shops = [];
+        appState.activeShopId = '';
+        appState.inventoryItems = [];
+        appState.enquiries = [];
+        renderShopkeeperWorkspace();
+        setShopkeeperStateBanner(
+          'auth',
+          'Shopkeeper sign-in required',
+          'Open API & Auth settings above and sign in via /auth/login or paste your Bearer token to load your shops and inventory.',
+          'Open API & Auth',
+          toggleApiSettingsDrawer
+        );
+        return;
+      }
+
+      setShopkeeperStateBanner('info', 'Loading shop records...', 'Fetching /shops and /inventory from your backend.');
+
+      const shopsRes = await requestApi('/shops', { method: 'GET' });
+      if (!shopsRes.ok) {
+        appState.shops = [];
+        appState.activeShopId = '';
+        renderShopkeeperWorkspace();
+        setShopkeeperStateBanner(
+          shopsRes.status === 401 || shopsRes.status === 403 ? 'auth' : 'error',
+          'Could not load shops',
+          shopsRes.error || 'Unable to fetch /shops.',
+          shopsRes.status === 401 || shopsRes.status === 403 ? 'Open API & Auth' : 'Retry',
+          shopsRes.status === 401 || shopsRes.status === 403 ? toggleApiSettingsDrawer : refreshShopkeeperWorkspace
+        );
+        return;
+      }
+
+      const rawShops = Array.isArray(shopsRes.data)
+        ? shopsRes.data
+        : Array.isArray(shopsRes.data?.shops)
+        ? shopsRes.data.shops
+        : Array.isArray(shopsRes.data?.items)
+        ? shopsRes.data.items
+        : [];
+
+      appState.shops = rawShops.map((s) => ({
+        id: s.id || s.shop_id || '',
+        name: s.name || s.shop_name || 'Shop',
+        area: s.area || s.address || s.locality || '',
+        phone: s.phone || '',
+        status: (s.status || 'ACTIVE').toUpperCase(),
+        mode: (s.mode || 'intelligence').toLowerCase() === 'basic' ? 'basic' : 'intelligence',
+      }));
+
+      if (!appState.shops.length) {
+        appState.activeShopId = '';
+        appState.inventoryItems = [];
+        renderShopkeeperWorkspace();
+        setShopkeeperStateBanner(
+          'empty',
+          'No shops found for this account',
+          'Create or register a shop in your backend to manage inventory, counter sales, and enquiries.'
+        );
+        return;
+      }
+
+      if (!appState.shops.some((s) => String(s.id) === String(appState.activeShopId))) {
+        appState.activeShopId = appState.shops[0].id;
+      }
+
+      setShopkeeperStateBanner(null);
+      await loadShopkeeperInventory();
+      renderShopkeeperWorkspace();
+      await loadShopkeeperEnquiries();
+    }
+
+    async function loadShopkeeperInventory() {
+      const shop = getActiveShop();
+      if (!shop) {
+        appState.inventoryItems = [];
+        return;
+      }
+
+      const res = await requestApi(
+        `/inventory?shop_id=${encodeURIComponent(shop.id)}`,
+        { method: 'GET' }
+      );
+
+      if (!res.ok) {
+        appState.inventoryItems = [];
+        showToast(res.error || 'Could not load shop inventory.', 'error');
+        return;
+      }
+
+      const list = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data?.items)
+        ? res.data.items
+        : [];
+
+      appState.inventoryItems = list.map((item) => {
+        const qty =
+          item.stock_quantity !== undefined && item.stock_quantity !== null
+            ? Number(item.stock_quantity)
+            : item.quantity !== undefined && item.quantity !== null
+            ? Number(item.quantity)
+            : null;
+        return {
+          id: item.id || item.inventory_id || '',
+          shop_id: item.shop_id || shop.id,
+          variant_id: item.variant_id || '',
+          product_name: item.product_name || item.name || 'Item',
+          category: item.category || 'General',
+          selling_price:
+            item.selling_price !== undefined && item.selling_price !== null
+              ? Number(item.selling_price)
+              : item.price !== undefined && item.price !== null
+              ? Number(item.price)
+              : null,
+          stock_quantity: qty !== null && Number.isFinite(qty) ? qty : null,
+          min_stock: item.min_stock !== undefined && item.min_stock !== null ? Number(item.min_stock) : 5,
+          availability_known:
+            typeof item.availability_known === 'boolean'
+              ? item.availability_known
+              : qty !== null && !Number.isNaN(qty),
+        };
+      });
+    }
+
+    async function onShopkeeperShopChange() {
+      const sel = document.getElementById('sk-shop-select');
+      if (sel) appState.activeShopId = sel.value;
+
+      if (appState.connectionMode === 'sample_preview') {
+        renderShopkeeperWorkspace();
+        return;
+      }
+
+      await loadShopkeeperInventory();
+      renderShopkeeperWorkspace();
+      await loadShopkeeperEnquiries();
+    }
+
+    function setShopParticipationMode(mode) {
+      const shop = getActiveShop();
+      if (!shop) return;
+      shop.mode = mode === 'basic' ? 'basic' : 'intelligence';
+      renderShopkeeperWorkspace();
+      showToast(
+        `${shop.name} switched to ${shop.mode === 'basic' ? 'Basic' : 'Intelligence'} mode; data preserved.`,
+        'info'
+      );
+    }
+
+    function setStockAdjustmentAction(action) {
+      appState.stockAdjustmentAction = action;
+      const map = {
+        add: document.getElementById('sk-adj-add'),
+        remove: document.getElementById('sk-adj-remove'),
+        correct: document.getElementById('sk-adj-correct'),
+      };
+      Object.entries(map).forEach(([k, btn]) => {
+        if (!btn) return;
+        btn.className =
+          k === action
+            ? 'py-1.5 rounded-lg bg-emerald-800 text-white'
+            : 'py-1.5 rounded-lg text-slate-700';
+      });
+      updateStockAdjustmentPreview();
+    }
+
+    function computeAdjustedStock(currentQty, action, delta) {
+      const base = Number(currentQty || 0);
+      const val = Number(delta || 0);
+      if (action === 'add') return base + val;
+      if (action === 'remove') return Math.max(0, base - val);
+      return Math.max(0, val);
+    }
+
+    function updateStockAdjustmentPreview() {
+      const items = getActiveShopInventory();
+      const invId = document.getElementById('sk-stock-item-select')?.value;
+      const delta = parseFloat(document.getElementById('sk-stock-qty')?.value || '0') || 0;
+      const previewEl = document.getElementById('sk-stock-preview');
+      if (!previewEl) return;
+
+      const item = items.find((i) => String(i.id) === String(invId));
+      if (!item) {
+        previewEl.textContent = '—';
+        return;
+      }
+      const next = computeAdjustedStock(item.stock_quantity ?? 0, appState.stockAdjustmentAction, delta);
+      previewEl.textContent = `${item.stock_quantity ?? 0} → ${next}`;
+    }
+
+    async function applyStockAdjustment() {
+      const items = getActiveShopInventory();
+      const invId = document.getElementById('sk-stock-item-select')?.value;
+      const delta = parseFloat(document.getElementById('sk-stock-qty')?.value);
+      if (!invId || Number.isNaN(delta) || delta < 0) {
+        showToast('Select an item and enter a valid quantity.', 'error');
+        return;
+      }
+
+      const item = items.find((i) => String(i.id) === String(invId));
+      if (!item) return;
+
+      const nextQty = computeAdjustedStock(item.stock_quantity ?? 0, appState.stockAdjustmentAction, delta);
+
+      if (appState.connectionMode === 'sample_preview') {
+        item.stock_quantity = nextQty;
+        item.availability_known = true;
+        renderShopkeeperWorkspace();
+        showToast(`Updated ${item.product_name} stock to ${nextQty}`, 'success');
+        return;
+      }
+
+      const res = await requestApi(`/inventory/${encodeURIComponent(item.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          stock_quantity: nextQty,
+          quantity: nextQty,
+          adjustment_type: appState.stockAdjustmentAction,
+        }),
+      });
+
+      if (!res.ok) {
+        showToast(res.error || 'Could not update inventory stock.', 'error');
+        return;
+      }
+
+      item.stock_quantity =
+        res.data && res.data.stock_quantity !== undefined ? Number(res.data.stock_quantity) : nextQty;
+      item.availability_known = true;
+      renderShopkeeperWorkspace();
+      showToast(`Stock updated for ${item.product_name}`, 'success');
+    }
+
+    function syncCounterSalePrice() {
+      const items = getActiveShopInventory();
+      const invId = document.getElementById('sk-sale-item')?.value;
+      const priceInput = document.getElementById('sk-sale-price');
+      if (!priceInput) return;
+
+      const item = items.find((i) => String(i.id) === String(invId));
+      if (item && item.selling_price !== null && item.selling_price !== undefined) {
+        priceInput.value = String(item.selling_price);
+      } else if (!priceInput.value) {
+        priceInput.value = '0';
+      }
+      updateCounterSaleTotal();
+    }
+
+    function updateCounterSaleTotal() {
+      const qty = parseFloat(document.getElementById('sk-sale-qty')?.value || '0') || 0;
+      const price = parseFloat(document.getElementById('sk-sale-price')?.value || '0') || 0;
+      const totalEl = document.getElementById('sk-sale-total');
+      if (totalEl) totalEl.textContent = `₹${(qty * price).toFixed(2)}`;
+    }
+
+    async function submitCounterSale(event) {
+      event.preventDefault();
+      const shop = getActiveShop();
+      const items = getActiveShopInventory();
+      const invId = document.getElementById('sk-sale-item')?.value;
+      const qty = parseFloat(document.getElementById('sk-sale-qty')?.value || '0');
+      const unitPrice = parseFloat(document.getElementById('sk-sale-price')?.value || '0');
+      const paymentMethod = document.getElementById('sk-sale-payment')?.value || 'CASH';
+      const note = (document.getElementById('sk-sale-note')?.value || '').trim() || null;
+
+      if (!shop || !invId || !qty || qty <= 0) {
+        showToast('Select a product and enter quantity sold.', 'error');
+        return;
+      }
+
+      const item = items.find((i) => String(i.id) === String(invId));
+      if (!item) return;
+
+      const payload = {
+        shop_id: shop.id,
+        payment_method: paymentMethod,
+        note,
+        items: [
+          {
+            inventory_id: item.id,
+            quantity: qty,
+            unit_price: Number.isNaN(unitPrice) ? undefined : unitPrice,
+          },
+        ],
+      };
+
+      if (appState.connectionMode === 'sample_preview') {
+        if (item.stock_quantity !== null) {
+          item.stock_quantity = Math.max(0, Number(item.stock_quantity) - qty);
+          item.availability_known = true;
+        }
+        const noteEl = document.getElementById('sk-sale-note');
+        if (noteEl) noteEl.value = '';
+        renderShopkeeperWorkspace();
+        showToast(`Sale recorded for ${item.product_name}`, 'success');
+        return;
+      }
+
+      const res = await requestApi('/sales', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        showToast(res.error || 'Could not record counter sale.', 'error');
+        return;
+      }
+
+      const noteEl = document.getElementById('sk-sale-note');
+      if (noteEl) noteEl.value = '';
+
+      await loadShopkeeperInventory();
+      renderShopkeeperWorkspace();
+      showToast(`Recorded sale of ${qty} × ${item.product_name}`, 'success');
+    }
+
+    function renderShopkeeperWorkspace() {
+      const shop = getActiveShop();
+      const shopSelect = document.getElementById('sk-shop-select');
+      const heading = document.getElementById('sk-shop-heading');
+      const statusPill = document.getElementById('sk-shop-status-pill');
+      const summary = document.getElementById('sk-mode-summary');
+      const kpiGrid = document.getElementById('sk-kpi-grid');
+      const mainContent = document.getElementById('sk-main-content');
+
+      if (shopSelect) {
+        if (!appState.shops.length) {
+          shopSelect.innerHTML = '<option value="">No shop loaded</option>';
+        } else {
+          shopSelect.innerHTML = appState.shops
+            .map(
+              (s) =>
+                `<option value="${s.id}" ${String(s.id) === String(shop?.id) ? 'selected' : ''}>${s.name}${s.area ? ` (${s.area})` : ''}</option>`
+            )
+            .join('');
+        }
+      }
+
+      if (!shop) {
+        if (heading) heading.textContent = 'Your Shop Workspace';
+        if (statusPill) statusPill.textContent = 'No shop loaded';
+        if (summary) summary.textContent = 'Connect to your backend to manage listings, stock, sales, and enquiries.';
+        if (kpiGrid) kpiGrid.innerHTML = '';
+        if (mainContent) mainContent.classList.add('hidden');
+        return;
+      }
+
+      if (mainContent) mainContent.classList.remove('hidden');
+
+      const isIntel = shop.mode === 'intelligence';
+      if (heading) heading.textContent = shop.name;
+      if (statusPill) statusPill.textContent = `${shop.status}${shop.area ? ` • ${shop.area}` : ''}`;
+      if (summary) {
+        summary.textContent = isIntel
+          ? 'Intelligence Mode: stock adjustments, counter sales, and customer enquiries active.'
+          : 'Basic Mode: shop visibility and customer enquiries active without requiring stock or sales counts.';
+      }
+
+      const basicBtn = document.getElementById('sk-mode-basic-btn');
+      const intelBtn = document.getElementById('sk-mode-intel-btn');
+      if (basicBtn && intelBtn) {
+        basicBtn.className = !isIntel
+          ? 'px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-emerald-800 text-white'
+          : 'px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-700 hover:text-slate-900';
+        intelBtn.className = isIntel
+          ? 'px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-emerald-800 text-white'
+          : 'px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-700 hover:text-slate-900';
+      }
+
+      document.getElementById('sk-stock-card')?.classList.toggle('hidden', !isIntel);
+      document.getElementById('sk-sale-card')?.classList.toggle('hidden', !isIntel);
+      document.getElementById('sk-th-stock')?.classList.toggle('hidden', !isIntel);
+
+      const shopItems = getActiveShopInventory();
+      const openEnqCount = appState.enquiries.filter(
+        (e) => String(e.shop_id) === String(shop.id) && e.status !== 'RESOLVED' && e.status !== 'CLOSED'
+      ).length;
+
+      if (kpiGrid) {
+        if (isIntel) {
+          const lowStockCount = shopItems.filter(
+            (i) => i.availability_known && i.stock_quantity !== null && Number(i.stock_quantity) <= (i.min_stock ?? 5)
+          ).length;
+          kpiGrid.innerHTML = `
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-card">
+              <p class="text-xs font-medium text-slate-500">Inventory Items</p>
+              <p class="text-2xl font-bold text-slate-900 mt-1">${shopItems.length}</p>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-card">
+              <p class="text-xs font-medium text-slate-500">Low / Limited Stock</p>
+              <p class="text-2xl font-bold text-amber-700 mt-1">${lowStockCount}</p>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-card">
+              <p class="text-xs font-medium text-slate-500">Open Enquiries</p>
+              <p class="text-2xl font-bold text-emerald-800 mt-1">${openEnqCount}</p>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-card">
+              <p class="text-xs font-medium text-slate-500">Current Mode</p>
+              <p class="text-lg font-bold text-slate-900 mt-1.5">Intelligence</p>
+            </div>
+          `;
+        } else {
+          kpiGrid.innerHTML = `
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-card">
+              <p class="text-xs font-medium text-slate-500">Listed Items</p>
+              <p class="text-2xl font-bold text-slate-900 mt-1">${shopItems.length}</p>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-card">
+              <p class="text-xs font-medium text-slate-500">Open Enquiries</p>
+              <p class="text-2xl font-bold text-emerald-800 mt-1">${openEnqCount}</p>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-card">
+              <p class="text-xs font-medium text-slate-500">Current Mode</p>
+              <p class="text-lg font-bold text-slate-900 mt-1.5">Basic</p>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-card">
+              <p class="text-xs font-medium text-slate-500">Shop Status</p>
+              <p class="text-lg font-bold text-slate-900 mt-1.5">${shop.status}</p>
+            </div>
+          `;
+        }
+      }
+
+      const itemOptions = shopItems.length
+        ? shopItems
+            .map((it) => {
+              const qtyLabel =
+                it.availability_known && it.stock_quantity !== null ? it.stock_quantity : 'Unknown';
+              return `<option value="${it.id}">${it.product_name} (Qty: ${qtyLabel})</option>`;
+            })
+            .join('')
+        : '<option value="">No inventory items</option>';
+
+      const stockSelect = document.getElementById('sk-stock-item-select');
+      const saleSelect = document.getElementById('sk-sale-item');
+      if (stockSelect) stockSelect.innerHTML = itemOptions;
+      if (saleSelect) saleSelect.innerHTML = itemOptions;
+
+      updateStockAdjustmentPreview();
+      syncCounterSalePrice();
+
+      const tbody = document.getElementById('sk-listings-tbody');
+      if (tbody) {
+        if (!shopItems.length) {
+          tbody.innerHTML = `
+            <tr>
+              <td colspan="${isIntel ? 4 : 3}" class="py-6 text-center text-xs text-slate-500">
+                No inventory items found for this shop yet.
+              </td>
+            </tr>
+          `;
+        } else {
+          tbody.innerHTML = shopItems
+            .map((item) => {
+              const priceLabel =
+                item.selling_price !== null && !Number.isNaN(item.selling_price)
+                  ? `₹${Number(item.selling_price).toLocaleString('en-IN')}`
+                  : 'Price not shared';
+              const stockCell = isIntel
+                ? `<td class="py-3 px-3 font-semibold text-slate-900">${
+                    item.availability_known && item.stock_quantity !== null ? item.stock_quantity : 'Unknown'
+                  }</td>`
+                : '';
+              const avail = resolveAvailabilityBadge(item);
+              const statusCell = !isIntel
+                ? `<span class="text-xs font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">Active</span>`
+                : `<span class="text-xs font-medium px-2.5 py-0.5 rounded-full border ${avail.cls}">${avail.label}</span>`;
+
+              return `
+                <tr>
+                  <td class="py-3 pr-3">
+                    <p class="font-semibold text-slate-900">${item.product_name}</p>
+                    <p class="text-xs text-slate-500">${item.category}</p>
+                  </td>
+                  <td class="py-3 px-3 text-slate-700">${priceLabel}</td>
+                  ${stockCell}
+                  <td class="py-3 pl-3 text-right">${statusCell}</td>
+                </tr>
+              `;
+            })
+            .join('');
+        }
+      }
+
+      renderShopkeeperEnquiries();
+    }
+
+    async function loadShopkeeperEnquiries() {
+      const shop = getActiveShop();
+      if (!shop || appState.connectionMode === 'sample_preview') {
+        renderShopkeeperEnquiries();
+        return;
+      }
+
+      const res = await requestApi(
+        `/enquiries?shop_id=${encodeURIComponent(shop.id)}`,
+        { method: 'GET' }
+      );
+
+      if (!res.ok) {
+        showToast(res.error || 'Could not load enquiries.', 'error');
+        return;
+      }
+
+      const list = Array.isArray(res.data)
+        ? res.data
+        : Array.isArray(res.data?.items)
+        ? res.data.items
+        : [];
+
+      appState.enquiries = list.map((e) => ({
+        id: e.id || e.enquiry_id || '',
+        shop_id: e.shop_id || shop.id,
+        customer_name: e.customer_name || 'Customer',
+        customer_phone: e.customer_phone || '',
+        message: e.message || '',
+        status: (e.status || 'OPEN').toUpperCase(),
+        created_at: e.created_at || '',
+      }));
+
+      renderShopkeeperWorkspace();
+    }
+
+    function renderShopkeeperEnquiries() {
+      const shop = getActiveShop();
+      const listEl = document.getElementById('sk-enquiries-list');
+      if (!listEl || !shop) return;
+
+      const items = appState.enquiries.filter((e) => String(e.shop_id) === String(shop.id));
+      if (!items.length) {
+        listEl.innerHTML = `
+          <div class="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+            No customer enquiries for ${shop.name}.
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = items
+        .map((enq) => {
+          const resolved = enq.status === 'RESOLVED' || enq.status === 'CLOSED';
+          const nextStatus = resolved ? 'OPEN' : 'RESOLVED';
+          return `
+            <div class="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <p class="text-sm font-bold text-slate-900">${enq.customer_name}</p>
+                  <p class="text-[11px] text-slate-500">${enq.customer_phone || 'No phone provided'}${enq.created_at ? ` • ${enq.created_at}` : ''}</p>
+                </div>
+                <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                  resolved
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                }">${enq.status}</span>
+              </div>
+              <p class="text-xs text-slate-700 leading-relaxed">"${enq.message}"</p>
+              <div class="flex justify-end">
+                <button
+                  type="button"
+                  onclick="updateEnquiryStatus('${escapeInlineJs(enq.id)}', '${nextStatus}')"
+                  class="rounded-lg px-3 py-1 text-xs font-semibold border transition ${
+                    resolved
+                      ? 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      : 'bg-emerald-800 text-white border-emerald-800 hover:bg-emerald-900'
+                  }"
+                >
+                  ${resolved ? 'Reopen' : 'Mark Resolved'}
+                </button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    async function updateEnquiryStatus(enquiryId, nextStatus) {
+      if (appState.connectionMode === 'sample_preview') {
+        const target = appState.enquiries.find((e) => String(e.id) === String(enquiryId));
+        if (target) target.status = nextStatus;
+        renderShopkeeperWorkspace();
+        showToast(`Enquiry marked ${nextStatus}`, 'success');
+        return;
+      }
+
+      const res = await requestApi(`/enquiries/${encodeURIComponent(enquiryId)}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+
+      if (!res.ok) {
+        showToast(res.error || 'Could not update enquiry status.', 'error');
+        return;
+      }
+
+      const target = appState.enquiries.find((e) => String(e.id) === String(enquiryId));
+      if (target) target.status = nextStatus;
+      renderShopkeeperWorkspace();
+      showToast(`Enquiry marked ${nextStatus}`, 'success');
+    }
+
+    // =======================================================================
+    // ADMIN CONSOLE (/AUTH/LOGIN, /ADMIN/OVERVIEW, SHOP MODERATION)
+    // =======================================================================
+    function setAdminStateBanner(type, title, description, actionLabel = '', actionFn = null) {
+      const banner = document.getElementById('admin-state-banner');
+      if (!banner) return;
+
+      if (!type) {
+        banner.classList.add('hidden');
+        banner.innerHTML = '';
+        return;
+      }
+
+      const tone =
+        type === 'error'
+          ? 'border-rose-200 bg-rose-50/40'
+          : type === 'auth'
+          ? 'border-amber-200 bg-amber-50/40'
+          : 'border-slate-200 bg-white';
+
+      banner.className = `rounded-2xl border ${tone} p-5 shadow-card`;
+      banner.classList.remove('hidden');
+      banner.innerHTML = `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900">${title}</h2>
+            <p class="text-xs text-slate-600 mt-0.5">${description}</p>
+          </div>
+          ${
+            actionLabel
+              ? `<button id="admin-banner-btn" type="button" class="shrink-0 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold px-4 py-2 transition">${actionLabel}</button>`
+              : ''
+          }
+        </div>
+      `;
+
+      if (actionLabel && typeof actionFn === 'function') {
+        document.getElementById('admin-banner-btn')?.addEventListener('click', actionFn);
+      }
+    }
+
+    async function submitAdminLogin(event) {
+      event.preventDefault();
+      const email = (document.getElementById('admin-login-email')?.value || '').trim();
+      const password = (document.getElementById('admin-login-password')?.value || '').trim();
+      const ok = await performLogin(email, password);
+      if (ok) {
+        refreshAdminConsole();
+      }
+    }
+
+    async function refreshAdminConsole() {
+      if (appState.connectionMode === 'sample_preview') {
+        loadSamplePreviewData();
+        return;
+      }
+
+      if (!getBearerToken()) {
+        appState.adminOverview = null;
+        appState.adminShops = [];
+        renderAdminWorkspace();
+        setAdminStateBanner(
+          'auth',
+          'Admin authentication required',
+          'Sign in above via /auth/login or enter an admin Bearer token to load GET /admin/overview and moderate shops.'
+        );
+        return;
+      }
+
+      const overviewRes = await requestApi('/admin/overview', { method: 'GET' });
+      if (!overviewRes.ok) {
+        appState.adminOverview = null;
+        appState.adminShops = [];
+        renderAdminWorkspace();
+        setAdminStateBanner(
+          overviewRes.status === 401 || overviewRes.status === 403 ? 'auth' : 'error',
+          'Could not load admin overview',
+          overviewRes.error || 'Unable to fetch /admin/overview.',
+          'Retry',
+          refreshAdminConsole
+        );
+        return;
+      }
+
+      const ov = overviewRes.data || {};
+      appState.adminOverview = ov;
+
+      const rawShops = Array.isArray(ov.shops)
+        ? ov.shops
+        : Array.isArray(ov.recent_shops)
+        ? ov.recent_shops
+        : [];
+
+      if (rawShops.length) {
+        appState.adminShops = rawShops.map((s) => ({
+          id: s.id || s.shop_id || '',
+          name: s.name || s.shop_name || 'Shop',
+          area: s.area || s.address || '',
+          mode: (s.mode || 'intelligence').toLowerCase() === 'basic' ? 'basic' : 'intelligence',
+          status: (s.status || 'ACTIVE').toUpperCase(),
+        }));
+      } else {
+        const shopsRes = await requestApi('/shops', { method: 'GET' });
+        const list = shopsRes.ok && Array.isArray(shopsRes.data) ? shopsRes.data : [];
+        appState.adminShops = list.map((s) => ({
+          id: s.id || s.shop_id || '',
+          name: s.name || s.shop_name || 'Shop',
+          area: s.area || s.address || '',
+          mode: (s.mode || 'intelligence').toLowerCase() === 'basic' ? 'basic' : 'intelligence',
+          status: (s.status || 'ACTIVE').toUpperCase(),
+        }));
+      }
+
+      setAdminStateBanner(null);
+      renderAdminWorkspace();
+    }
+
+    function renderAdminWorkspace() {
+      const grid = document.getElementById('admin-metrics-grid');
+      const tbody = document.getElementById('admin-shops-tbody');
+      const ov = appState.adminOverview;
+
+      if (grid) {
+        if (!ov) {
+          grid.innerHTML = '';
+        } else {
+          const metricEntries = Object.entries(ov).filter(
+            ([_k, v]) => typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Number(v)))
+          );
+
+          if (!metricEntries.length) {
+            grid.innerHTML = `
+              <div class="col-span-full bg-white rounded-2xl border border-slate-200 p-4 text-xs text-slate-500">
+                No numeric summary metrics returned by /admin/overview.
+              </div>
+            `;
+          } else {
+            grid.innerHTML = metricEntries
+              .slice(0, 5)
+              .map(([key, val]) => {
+                const label = key
+                  .replace(/_/g, ' ')
+                  .replace(/\b\w/g, (ch) => ch.toUpperCase());
+                return `
+                  <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-card">
+                    <p class="text-xs font-medium text-slate-500">${label}</p>
+                    <p class="text-2xl font-bold text-slate-900 mt-1">${Number(val).toLocaleString('en-IN')}</p>
+                  </div>
+                `;
+              })
+              .join('');
+          }
+        }
+      }
+
+      if (tbody) {
+        if (!appState.adminShops.length) {
+          tbody.innerHTML = `
+            <tr>
+              <td colspan="5" class="py-6 text-center text-xs text-slate-500">
+                No shops available to moderate.
+              </td>
+            </tr>
+          `;
+        } else {
+          tbody.innerHTML = appState.adminShops
+            .map((shop) => {
+              const isActive = shop.status === 'ACTIVE';
+              const nextStatus = isActive ? 'SUSPENDED' : 'ACTIVE';
+              return `
+                <tr>
+                  <td class="py-3.5 pr-4 font-bold text-slate-900">${shop.name}</td>
+                  <td class="py-3.5 px-4 text-xs text-slate-600">${shop.area || '—'}</td>
+                  <td class="py-3.5 px-4">
+                    <span class="text-xs font-medium px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 capitalize">${shop.mode}</span>
+                  </td>
+                  <td class="py-3.5 px-4">
+                    <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full border ${
+                      isActive
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-rose-50 text-rose-700 border-rose-200'
+                    }">${shop.status}</span>
+                  </td>
+                  <td class="py-3.5 pl-4 text-right">
+                    <button
+                      type="button"
+                      onclick="updateShopStatusAdmin('${escapeInlineJs(shop.id)}', '${nextStatus}')"
+                      class="rounded-lg px-3 py-1.5 text-xs font-semibold border transition ${
+                        isActive
+                          ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                          : 'border-emerald-700 bg-emerald-800 text-white hover:bg-emerald-900'
+                      }"
+                    >
+                      Set ${nextStatus}
+                    </button>
+                  </td>
+                </tr>
+              `;
+            })
+            .join('');
+        }
+      }
+    }
+
+    async function updateShopStatusAdmin(shopId, newStatus) {
+      if (appState.connectionMode === 'sample_preview') {
+        const shop = appState.adminShops.find((s) => String(s.id) === String(shopId));
+        if (shop) shop.status = newStatus;
+        if (appState.adminOverview) {
+          appState.adminOverview.active_shops = appState.adminShops.filter((s) => s.status === 'ACTIVE').length;
+        }
+        renderAdminWorkspace();
+        showToast(`Status updated to ${newStatus}`, 'success');
+        return;
+      }
+
+      const res = await requestApi(`/admin/shops/${encodeURIComponent(shopId)}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: newStatus }),
+      });
+
+      if (!res.ok) {
+        showToast(res.error || 'Could not update shop status.', 'error');
+        return;
+      }
+
+      showToast(`Shop status set to ${newStatus}`, 'success');
+      await refreshAdminConsole();
+    }
+
+    // =======================================================================
+    // INITIALIZATION
+    // =======================================================================
+    document.addEventListener('DOMContentLoaded', () => {
+      const def = appState.presets.freeganj;
+      setCoordinates(def.lat, def.lng, `Near ${def.label}`, 'Ready to search nearby shops');
+      renderDiscoveryCategories();
+      showView('role_gate');
+      testApiConnection(false);
+    });
+  </script>
+</body>
+</html>
