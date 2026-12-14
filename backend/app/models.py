@@ -1,3 +1,4 @@
+import database.models
 from database.models.users import User
 
 from database.models.shops import Shop, ShopMember

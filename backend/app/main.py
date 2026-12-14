@@ -55,3 +55,13 @@ from app.modules.sales.router import router as sales_router
 app.include_router(sales_router)
 app.include_router(enquiries_router)
 app.include_router(admin_router)
+
+from fastapi.middleware.cors import CORSMiddleware
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # hackathon local dev ke liye; prod mein specific origin rakhein
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
