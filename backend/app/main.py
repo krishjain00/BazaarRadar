@@ -42,3 +42,16 @@ app.include_router(inventory_router)
 from app.modules.discovery.router import router as discovery_router
 
 app.include_router(discovery_router)
+
+from app.modules.sales.router import router as sales_router
+
+app.include_router(sales_router)
+
+
+from app.modules.admin.router import router as admin_router
+from app.modules.enquiries.router import router as enquiries_router
+from app.modules.sales.router import router as sales_router
+
+app.include_router(sales_router)
+app.include_router(enquiries_router)
+app.include_router(admin_router)
