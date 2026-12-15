@@ -54,3 +54,21 @@ class ProductResponse(BaseModel):
     default_variant: ProductVariantResponse | None = None
 
     model_config = {"from_attributes": True}
+    
+class ShopProductListingCreate(BaseModel):
+    variant_id: uuid.UUID
+    is_public: bool = True
+
+
+class ShopProductListingResponse(BaseModel):
+    id: uuid.UUID
+    shop_id: uuid.UUID
+    variant_id: uuid.UUID
+    is_public: bool
+
+    model_config = {"from_attributes": True}
+    
+class ShopCategoryResponse(BaseModel):
+    shop_id: uuid.UUID
+    category_id: uuid.UUID
+    category_name: str

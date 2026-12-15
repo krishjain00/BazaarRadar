@@ -9,31 +9,48 @@ from database.models.inventory import Inventory, InventoryEvent
 from database.models.shops import Shop, ShopMember
 
 
-def _ensure_shop_access(db: Session, shop_id: uuid.UUID, user_id: uuid.UUID) -> Shop:
+def get_shop_role(
+    db: Session,
+    shop_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> str:
     shop = db.get(Shop, shop_id)
+
     if not shop:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Shop not found",
         )
+
     member = db.scalar(
         select(ShopMember).where(
             ShopMember.shop_id == shop_id,
             ShopMember.user_id == user_id,
         )
     )
-    if not member and shop.created_by_user_id != user_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have access to this shop",
-        )
-    return shop
+
+    if member:
+        return member.shop_role
+
+    if shop.created_by_user_id == user_id:
+        return "OWNER"
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="You do not have access to this shop",
+    )
 
 
 def upsert_inventory(
     db: Session, payload: InventoryUpsert, user_id: uuid.UUID
 ) -> Inventory:
-    _ensure_shop_access(db, payload.shop_id, user_id)
+    shop_role = get_shop_role(db, payload.shop_id, user_id)
+
+    if shop_role not in ("OWNER", "MANAGER"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only shop owners and managers can manage inventory prices",
+        )
 
     variant = db.get(ProductVariant, payload.variant_id)
     if not variant:
@@ -138,8 +155,16 @@ def adjust_stock(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Inventory item not found",
         )
-    _ensure_shop_access(db, inv.shop_id, user_id)
+    shop_role = get_shop_role(db, inv.shop_id, user_id)
 
+    if shop_role == "STAFF" and payload.event_type not in (
+        "STOCK_ADDED",
+        "STOCK_REMOVED",
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Staff can only add or remove stock",
+        )
     prev_stock = float(inv.stock_quantity)
     qty = float(payload.quantity)
 
@@ -175,10 +200,25 @@ def adjust_stock(
     return inv
 
 
-def list_shop_inventory(db: Session, shop_id: uuid.UUID) -> list[Inventory]:
+def list_shop_inventory(
+    db: Session,
+    shop_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> tuple[list[Inventory], bool]:
+
+    shop_role = get_shop_role(db, shop_id, user_id)
+
     stmt = (
         select(Inventory)
-        .where(Inventory.shop_id == shop_id, Inventory.is_active.is_(True))
+        .where(
+            Inventory.shop_id == shop_id,
+            Inventory.is_active.is_(True),
+        )
         .order_by(Inventory.updated_at.desc())
     )
-    return list(db.scalars(stmt).all())
+
+    inventory_items = list(db.scalars(stmt).all())
+
+    can_view_purchase_price = shop_role in ("OWNER", "MANAGER")
+
+    return inventory_items, can_view_purchase_price

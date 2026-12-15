@@ -1,5 +1,8 @@
 import uuid
-from pydantic import BaseModel, Field
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 class ShopCreate(BaseModel):
@@ -11,17 +14,35 @@ class ShopCreate(BaseModel):
     city: str = Field(..., min_length=2, max_length=100)
     state: str = Field(..., min_length=2, max_length=100)
     postal_code: str | None = Field(default=None, max_length=10)
+
     latitude: float = Field(..., ge=-90, le=90)
     longitude: float = Field(..., ge=-180, le=180)
-    participation_mode: str = Field(default="BASIC", pattern="^(BASIC|INTELLIGENCE)$")
+
+    participation_mode: Literal["BASIC", "INTELLIGENCE"] = "BASIC"
+
     show_products: bool = False
     show_prices: bool = False
     show_stock_status: bool = False
 
+    @field_validator("name", "phone", "address_line", "city", "state")
+    @classmethod
+    def strip_required_strings(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("This field cannot be empty")
+        return value
+
+    @field_validator("description", "whatsapp_number", "postal_code")
+    @classmethod
+    def strip_optional_strings(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
 
 class ShopResponse(BaseModel):
     id: uuid.UUID
-    created_by_user_id: uuid.UUID
     name: str
     description: str | None
     phone: str
@@ -36,8 +57,23 @@ class ShopResponse(BaseModel):
     show_prices: bool
     show_stock_status: bool
 
-    model_config = {"from_attributes": True}
+    model_config = ConfigDict(from_attributes=True)
 
 
 class NearbyShopResponse(ShopResponse):
     distance_meters: float
+
+
+class ShopMemberAddRequest(BaseModel):
+    email: EmailStr
+    shop_role: Literal["STAFF", "MANAGER"] = "STAFF"
+
+
+class ShopMemberResponse(BaseModel):
+    id: uuid.UUID
+    shop_id: uuid.UUID
+    user_id: uuid.UUID
+    shop_role: str
+    joined_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)

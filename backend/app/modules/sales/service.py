@@ -1,11 +1,14 @@
 import uuid
 from datetime import datetime, timezone
+
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.modules.sales.schemas import SaleCreate, SaleItemOut, SaleOut
+from app.modules.inventory.service import get_shop_role
 from database.models.inventory import Inventory, InventoryEvent
-from database.models.shops import Shop
+from database.models.sales import SalesRecord
 from database.models.users import User
 
 
@@ -14,67 +17,126 @@ def create_sale(
     payload: SaleCreate,
     current_user: User,
 ) -> SaleOut:
-    shop = db.get(Shop, payload.shop_id)
-    if not shop:
+
+    # 1. Verify shop membership and role
+    shop_role = get_shop_role(
+        db,
+        payload.shop_id,
+        current_user.id,
+    )
+
+    if shop_role not in ("OWNER", "MANAGER", "STAFF"):
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Shop not found",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not allowed to record sales",
         )
 
-    sale_items_out: list[SaleItemOut] = []
-    total_amount = 0.0
+    # 2. Prevent duplicate inventory IDs in one request
+    inventory_ids = [item.inventory_id for item in payload.items]
+
+    if len(inventory_ids) != len(set(inventory_ids)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Duplicate inventory items are not allowed",
+        )
+
+    # 3. Fetch and lock inventory rows
+    stmt = (
+        select(Inventory)
+        .where(
+            Inventory.id.in_(inventory_ids),
+            Inventory.shop_id == payload.shop_id,
+            Inventory.is_active.is_(True),
+        )
+        .with_for_update()
+    )
+
+    inventory_items = list(db.scalars(stmt).all())
+    inventory_map = {inv.id: inv for inv in inventory_items}
+
+    if len(inventory_map) != len(inventory_ids):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="One or more inventory items were not found for this shop",
+        )
+
+    # 4. Validate all items before changing stock
+    prepared_items = []
 
     for item in payload.items:
-        inv = db.get(Inventory, item.inventory_id)
-        if not inv or inv.shop_id != payload.shop_id:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Inventory item {item.inventory_id} not found for this shop",
-            )
+        inv = inventory_map[item.inventory_id]
 
         prev_stock = float(inv.stock_quantity)
         qty = float(item.quantity)
+
         if qty > prev_stock:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Insufficient stock for inventory {inv.id} (available: {prev_stock})",
+                detail=f"Insufficient stock for inventory {inv.id}",
             )
 
-        new_stock = round(prev_stock - qty, 3)
         unit_price = (
             float(item.unit_price)
             if item.unit_price is not None
-            else float(inv.selling_price or 0.0)
+            else float(inv.selling_price)
         )
+
+        new_stock = round(prev_stock - qty, 3)
         line_total = round(qty * unit_price, 2)
-        total_amount = round(total_amount + line_total, 2)
 
-        inv.stock_quantity = new_stock
-
-        event = InventoryEvent(
-            inventory_id=inv.id,
-            updated_by_user_id=current_user.id,
-            event_type="SALE",
-            quantity_change=round(-qty, 3),
-            previous_stock=prev_stock,
-            new_stock=new_stock,
-            source="SALES_API",
-            note=payload.note or f"Sale via {payload.payment_method}",
+        prepared_items.append(
+            (inv, qty, unit_price, prev_stock, new_stock, line_total)
         )
-        db.add(event)
 
-        sale_items_out.append(
-            SaleItemOut(
-                inventory_id=inv.id,
+    # 5. Create sale records and inventory events
+    sale_items_out = []
+    total_amount = 0.0
+
+    try:
+        for inv, qty, unit_price, prev_stock, new_stock, line_total in prepared_items:
+
+            inv.stock_quantity = new_stock
+
+            sale_record = SalesRecord(
+                shop_id=payload.shop_id,
                 variant_id=inv.variant_id,
-                quantity=qty,
-                unit_price=unit_price,
-                line_total=line_total,
-                remaining_stock=new_stock,
+                quantity_sold=qty,
+                unit_selling_price=unit_price,
+                source="MANUAL",
             )
-        )
 
-    db.commit()
+            event = InventoryEvent(
+                inventory_id=inv.id,
+                updated_by_user_id=current_user.id,
+                event_type="SALE",
+                quantity_change=round(-qty, 3),
+                previous_stock=prev_stock,
+                new_stock=new_stock,
+                source="SALES_API",
+                note=payload.note or f"Sale via {payload.payment_method}",
+            )
+
+            db.add(sale_record)
+            db.add(event)
+
+            total_amount = round(total_amount + line_total, 2)
+
+            sale_items_out.append(
+                SaleItemOut(
+                    inventory_id=inv.id,
+                    variant_id=inv.variant_id,
+                    quantity=qty,
+                    unit_price=unit_price,
+                    line_total=line_total,
+                    remaining_stock=new_stock,
+                )
+            )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
 
     return SaleOut(
         sale_id=uuid.uuid4(),

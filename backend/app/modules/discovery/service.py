@@ -16,39 +16,56 @@ def search_nearby_products(
     q: str | None = None,
     in_stock_only: bool = True,
 ) -> list[NearbyProductOffer]:
+
     geog_type = Geography(geometry_type="POINT", srid=4326)
+
     user_point = func.ST_SetSRID(func.ST_MakePoint(lng, lat), 4326)
     user_geog = type_coerce(user_point, geog_type)
     shop_geog = type_coerce(Shop.location, geog_type)
+
     radius_meters = radius_km * 1000.0
 
-    distance_expr = func.ST_Distance(shop_geog, user_geog).label("distance_meters")
+    distance_expr = func.ST_Distance(
+        shop_geog, user_geog
+    ).label("distance_meters")
 
     stmt = (
         select(
             Shop,
             Product,
             ProductVariant,
+            ShopProductListing,
             Inventory,
             distance_expr,
         )
-        .join(Inventory, Inventory.shop_id == Shop.id)
         .join(
             ShopProductListing,
-            (ShopProductListing.shop_id == Shop.id)
-            & (ShopProductListing.variant_id == Inventory.variant_id),
+            ShopProductListing.shop_id == Shop.id,
         )
-        .join(ProductVariant, ProductVariant.id == Inventory.variant_id)
-        .join(Product, Product.id == ProductVariant.product_id)
+        .join(
+            ProductVariant,
+            ProductVariant.id == ShopProductListing.variant_id,
+        )
+        .join(
+            Product,
+            Product.id == ProductVariant.product_id,
+        )
+        .outerjoin(
+            Inventory,
+            (Inventory.shop_id == Shop.id)
+            & (Inventory.variant_id == ProductVariant.id)
+            & (Inventory.is_active.is_(True))
+            & (Inventory.is_public.is_(True)),
+        )
         .where(
             Shop.status == "ACTIVE",
             Shop.show_products.is_(True),
             ShopProductListing.is_public.is_(True),
-            Inventory.is_active.is_(True),
-            Inventory.is_public.is_(True),
             Product.is_active.is_(True),
             ProductVariant.is_active.is_(True),
-            func.ST_DWithin(shop_geog, user_geog, radius_meters),
+            func.ST_DWithin(
+                shop_geog, user_geog, radius_meters
+            ),
         )
     )
 
@@ -61,16 +78,35 @@ def search_nearby_products(
         )
 
     if in_stock_only:
-        stmt = stmt.where(Inventory.stock_quantity > 0)
+        stmt = stmt.where(
+            (Inventory.id.is_(None))
+            | (Inventory.stock_quantity > 0)
+        )
 
-    stmt = stmt.order_by(distance_expr.asc(), Inventory.selling_price.asc())
+    stmt = stmt.order_by(
+        distance_expr.asc(),
+        Inventory.selling_price.asc().nullslast(),
+    )
+
     rows = db.execute(stmt).all()
 
     offers: list[NearbyProductOffer] = []
-    for shop, prod, var, inv, dist in rows:
-        show_price = shop.show_prices and inv.price_is_public
-        show_stock = shop.show_stock_status and inv.stock_status_is_public
-        stock_qty = float(inv.stock_quantity)
+
+    for shop, prod, var, listing, inv, dist in rows:
+
+        show_price = (
+            inv is not None
+            and shop.show_prices
+            and inv.price_is_public
+        )
+
+        show_stock = (
+            inv is not None
+            and shop.show_stock_status
+            and inv.stock_status_is_public
+        )
+
+        stock_qty = float(inv.stock_quantity) if inv else None
 
         offers.append(
             NearbyProductOffer(
@@ -86,7 +122,7 @@ def search_nearby_products(
                 base_unit=prod.base_unit,
                 variant_id=var.id,
                 variant_name=var.variant_name,
-                inventory_id=inv.id,
+                inventory_id=inv.id if inv else None,
                 stock_quantity=stock_qty if show_stock else None,
                 in_stock=(stock_qty > 0) if show_stock else None,
                 selling_price=float(inv.selling_price) if show_price else None,
