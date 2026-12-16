@@ -6,16 +6,20 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.modules.shops.schemas import (
+    MyShopResponse,
     NearbyShopResponse,
     ShopCreate,
     ShopMemberAddRequest,
     ShopMemberResponse,
     ShopResponse,
+    ShopUpdate,
 )
 from app.modules.shops.service import (
     add_shop_member,
     create_shop,
     get_nearby_shops,
+    get_user_shops,
+    update_shop,
 )
 
 router = APIRouter(prefix="/shops", tags=["Shops"])
@@ -36,6 +40,25 @@ def create_shop_endpoint(
         payload=payload,
         user_id=current_user.id,
     )
+    
+@router.get("/me", response_model=list[MyShopResponse])
+def my_shops_endpoint(
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    results = get_user_shops(
+        db=db,
+        user_id=current_user.id,
+    )
+
+    return [
+        MyShopResponse(
+            **ShopResponse.model_validate(shop).model_dump(),
+            shop_role=member.shop_role,
+            joined_at=member.joined_at,
+        )
+        for shop, member in results
+    ]
 
 
 @router.get("/nearby", response_model=list[NearbyShopResponse])
@@ -62,6 +85,19 @@ def nearby_shops_endpoint(
         for shop, distance in results
     ]
 
+@router.patch("/{shop_id}", response_model=ShopResponse)
+def update_shop_endpoint(
+    shop_id: uuid.UUID,
+    payload: ShopUpdate,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    return update_shop(
+        db=db,
+        shop_id=shop_id,
+        payload=payload,
+        current_user_id=current_user.id,
+    )
 
 @router.post(
     "/{shop_id}/members",

@@ -1,7 +1,4 @@
-import type {
-  AvailabilityStatus,
-  TopCategoryChip,
-} from "@/features/discovery/types";
+import type { AvailabilityStatus } from "@/features/discovery/types";
 
 export type CategoryIconName =
   | "basket"
@@ -19,7 +16,7 @@ export type CategorySortMode =
 
 export interface CategoryMeta {
   slug: string;
-  name: Exclude<TopCategoryChip, "All">;
+  name: string;
   description: string;
   icon: CategoryIconName;
   subcategories: string[];

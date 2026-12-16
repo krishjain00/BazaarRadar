@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -23,6 +23,10 @@ import type {
   ShopSettingsState,
   ShopTeamMember,
 } from "./settingsTypes";
+
+import { ApiError } from "@/lib/api/client";
+import { DEFAULT_LOCATION, isUuid } from "@/lib/api/location";
+import { addShopMember, createShop, updateShop } from "@/lib/api/shops";
 
 function ToggleSwitch({
   checked,
@@ -82,7 +86,7 @@ function RoleBadge({ role }: { role: ShopMemberRole }) {
 }
 
 export default function ShopSettingsClient() {
-  const { searchQuery } = useShopkeeperWorkspace();
+  const { searchQuery, activeShop, shopsLoaded, refreshShops } = useShopkeeperWorkspace();
 
   const [savedSettings, setSavedSettings] = useState<ShopSettingsState>(
     INITIAL_SHOP_SETTINGS,
@@ -99,6 +103,8 @@ export default function ShopSettingsClient() {
     "STAFF",
   );
   const [memberFormError, setMemberFormError] = useState<string | null>(null);
+  const [isAddingMember, setIsAddingMember] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -107,6 +113,28 @@ export default function ShopSettingsClient() {
   const modeRef = useRef<HTMLDivElement | null>(null);
   const hoursRef = useRef<HTMLDivElement | null>(null);
   const teamRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!activeShop) return;
+    const hydrated: ShopSettingsState = {
+      shopName: activeShop.name,
+      phone: activeShop.phone,
+      whatsappNumber: activeShop.whatsapp_number ?? activeShop.phone,
+      cityState: `${activeShop.city}, ${activeShop.state}`,
+      streetAddress: activeShop.address_line,
+      postalCode: activeShop.postal_code ?? "",
+      description: activeShop.description ?? "",
+      participationMode: activeShop.participation_mode,
+      showProducts: activeShop.show_products,
+      showPrices: activeShop.show_prices,
+      showStockStatus: activeShop.show_stock_status,
+      openingTime: "08:00 AM",
+      closingTime: "09:30 PM",
+      acceptingInquiries: true,
+    };
+    setSavedSettings(hydrated);
+    setDraft(hydrated);
+  }, [activeShop]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -150,10 +178,14 @@ export default function ShopSettingsClient() {
     showToast("Unsaved changes discarded.");
   };
 
-  const handleSaveChanges = (e?: React.FormEvent) => {
+  const handleSaveChanges = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
 
-    if (!draft.shopName.trim() || !draft.phone.trim() || !draft.streetAddress.trim()) {
+    if (
+      !draft.shopName.trim() ||
+      !draft.phone.trim() ||
+      !draft.streetAddress.trim()
+    ) {
       showToast("Shop name, phone number, and street address are required.");
       return;
     }
@@ -169,16 +201,86 @@ export default function ShopSettingsClient() {
       description: draft.description.trim(),
     };
 
+    const [rawCity, ...restState] = cleaned.cityState.split(",");
+    const city = rawCity?.trim() || "Jaipur";
+    const state = restState.join(",").trim() || "Rajasthan";
+
+    if (shopsLoaded && !activeShop) {
+      setIsSaving(true);
+      try {
+        await createShop({
+          name: cleaned.shopName,
+          description: cleaned.description || null,
+          phone: cleaned.phone,
+          whatsapp_number: cleaned.whatsappNumber || null,
+          address_line: cleaned.streetAddress,
+          city,
+          state,
+          postal_code: cleaned.postalCode || null,
+          latitude: DEFAULT_LOCATION.lat,
+          longitude: DEFAULT_LOCATION.lng,
+          participation_mode: cleaned.participationMode,
+          show_products: cleaned.showProducts,
+          show_prices: cleaned.showPrices,
+          show_stock_status: cleaned.showStockStatus,
+        });
+        await refreshShops();
+        setSavedSettings(cleaned);
+        setDraft(cleaned);
+        showToast("Shop created and linked to your account.");
+      } catch (err) {
+        showToast(
+          err instanceof ApiError ? err.message : "Could not create shop.",
+        );
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+
+    if (activeShop && isUuid(activeShop.id)) {
+      setIsSaving(true);
+      try {
+        await updateShop(activeShop.id, {
+          name: cleaned.shopName,
+          description: cleaned.description || null,
+          phone: cleaned.phone,
+          whatsapp_number: cleaned.whatsappNumber || null,
+          address_line: cleaned.streetAddress,
+          city,
+          state,
+          postal_code: cleaned.postalCode || null,
+          participation_mode: cleaned.participationMode,
+          show_products: cleaned.showProducts,
+          show_prices: cleaned.showPrices,
+          show_stock_status: cleaned.showStockStatus,
+        });
+        await refreshShops();
+        setSavedSettings(cleaned);
+        setDraft(cleaned);
+        showToast("Shop settings saved successfully.");
+      } catch (err) {
+        showToast(
+          err instanceof ApiError
+            ? err.message
+            : "Could not save shop settings.",
+        );
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+
     setSavedSettings(cleaned);
     setDraft(cleaned);
-    showToast("Shop settings saved successfully.");
+    showToast("Shop settings saved in preview.");
   };
 
   const handleModeSwitch = (mode: ParticipationMode) => {
     updateField("participationMode", mode);
   };
 
-  const handleAddMember = (e: React.FormEvent) => {
+  const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
     setMemberFormError(null);
 
@@ -194,6 +296,26 @@ export default function ShopSettingsClient() {
     if (alreadyExists) {
       setMemberFormError("This user is already part of your shop team.");
       return;
+    }
+
+    if (activeShop && isUuid(activeShop.id)) {
+      setIsAddingMember(true);
+      try {
+        await addShopMember(activeShop.id, {
+          email: trimmedEmail,
+          shop_role: newMemberRole,
+        });
+      } catch (err) {
+        setMemberFormError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not add member. Make sure the user is registered.",
+        );
+        setIsAddingMember(false);
+        return;
+      } finally {
+        setIsAddingMember(false);
+      }
     }
 
     const derivedName =
@@ -291,6 +413,7 @@ export default function ShopSettingsClient() {
 
           <button
             type="button"
+            disabled={isSaving}
             onClick={() => handleSaveChanges()}
             className="rounded-[10px] bg-[#067134] px-5 py-2 text-[13px] font-semibold text-white transition hover:bg-[#055c2a]"
           >
@@ -836,6 +959,7 @@ export default function ShopSettingsClient() {
                 </button>
                 <button
                   type="submit"
+                  disabled={isAddingMember}
                   className="rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white hover:bg-[#055c2a]"
                 >
                   Add Member

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   BarChart3,
@@ -36,6 +36,21 @@ import type {
   TopSellingProduct,
 } from "./types";
 
+import { getCatalogueProducts } from "@/lib/api/catalogue";
+import { ApiError } from "@/lib/api/client";
+import { getShopInventory } from "@/lib/api/inventory";
+import { isUuid } from "@/lib/api/location";
+import {
+  createSale,
+  getShopSales,
+  type SaleRecordOut,
+} from "@/lib/api/sales";
+import {
+  buildLiveSalesView,
+  ZERO_SALES_TOTALS,
+  type SalesTotals,
+} from "./liveSalesHelpers";
+
 const LEDGER_PER_PAGE = 4;
 
 function formatInr(amount: number): string {
@@ -60,7 +75,8 @@ function getCurrentTimeLabel(): string {
 }
 
 export default function SalesAnalyticsClient() {
-  const { searchQuery } = useShopkeeperWorkspace();
+  const { searchQuery, activeShop } = useShopkeeperWorkspace();
+  const activeShopId = activeShop?.id;
   const quickEntryRef = useRef<HTMLDivElement | null>(null);
 
   const [products, setProducts] = useState<SaleProductOption[]>(
@@ -71,6 +87,11 @@ export default function SalesAnalyticsClient() {
     useState<Record<ChartPeriod, RevenueChartPoint[]>>(INITIAL_CHART_DATA);
   const [topProducts, setTopProducts] =
     useState<TopSellingProduct[]>(INITIAL_TOP_PRODUCTS);
+
+  const [baseTotals, setBaseTotals] = useState<SalesTotals>(
+    BASE_MONTHLY_TOTALS,
+  );
+  const [hasLiveSales, setHasLiveSales] = useState(false);
 
   // Session increments added on top of BASE_MONTHLY_TOTALS
   const [sessionStats, setSessionStats] = useState({
@@ -103,6 +124,71 @@ export default function SalesAnalyticsClient() {
   const [paymentMode, setPaymentMode] = useState<PaymentMode>("UPI");
   const [highlightEntryCard, setHighlightEntryCard] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isRecordingSale, setIsRecordingSale] = useState(false);
+
+  useEffect(() => {
+    if (!activeShopId || !isUuid(activeShopId)) return;
+    let cancelled = false;
+
+    Promise.all([
+      getShopInventory(activeShopId).catch(() => null),
+      getCatalogueProducts().catch(() => null),
+      getShopSales(activeShopId).catch(() => null),
+    ]).then(([inventoryList, catalogueProducts, salesList]) => {
+      if (cancelled) return;
+
+      const costByVariant: Record<string, number> = {};
+
+      if (inventoryList && inventoryList.length > 0) {
+        const byVariant = new Map(
+          (catalogueProducts ?? [])
+            .filter((p) => p.default_variant?.id)
+            .map((p) => [p.default_variant!.id, p]),
+        );
+
+        const mapped: SaleProductOption[] = inventoryList.map((inv) => {
+          const prod = byVariant.get(inv.variant_id);
+          const price = Math.round(Number(inv.selling_price ?? 0));
+          const cost = Math.round(Number(inv.purchase_price ?? price * 0.8));
+          const stock = Math.max(
+            0,
+            Math.floor(Number(inv.stock_quantity ?? 0)),
+          );
+          costByVariant[inv.variant_id] = cost;
+
+          return {
+            id: inv.variant_id,
+            inventoryId: inv.id,
+            name: prod?.name ?? `Item ${inv.variant_id.slice(0, 6)}`,
+            brand: prod?.brand ?? "Local Store",
+            category: "Staples & Grains",
+            unitPrice: price > 0 ? price : 1,
+            costPrice: cost,
+            currentStock: stock,
+          };
+        });
+
+        setProducts(mapped);
+        setSelectedProductId(mapped[0].id);
+        setUnitPrice(mapped[0].unitPrice);
+        setQuantity(mapped[0].currentStock > 0 ? 1 : 0);
+      }
+
+      if (salesList && salesList.length > 0) {
+        const view = buildLiveSalesView(salesList, costByVariant);
+        setBaseTotals(view.baseTotals);
+        setSessionStats(ZERO_SALES_TOTALS);
+        setLedger(view.ledger);
+        setChartData(view.chartData);
+        setTopProducts(view.topProducts);
+        setHasLiveSales(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeShopId]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -125,15 +211,14 @@ export default function SalesAnalyticsClient() {
 
   // Live KPIs
   const kpi = useMemo(() => {
-    const totalRevenue = BASE_MONTHLY_TOTALS.revenue + sessionStats.revenue;
-    const totalSalesCount =
-      BASE_MONTHLY_TOTALS.salesCount + sessionStats.salesCount;
-    const todayCount = BASE_MONTHLY_TOTALS.todayCount + sessionStats.todayCount;
-    const upiCount = BASE_MONTHLY_TOTALS.upiCount + sessionStats.upiCount;
-    const cashCount = BASE_MONTHLY_TOTALS.cashCount + sessionStats.cashCount;
-    const unitsSold = BASE_MONTHLY_TOTALS.unitsSold + sessionStats.unitsSold;
-    const grossProfit =
-      BASE_MONTHLY_TOTALS.grossProfit + sessionStats.grossProfit;
+    const totalRevenue = baseTotals.revenue + sessionStats.revenue;
+    const totalSalesCount = baseTotals.salesCount + sessionStats.salesCount;
+    const todayCount = baseTotals.todayCount + sessionStats.todayCount;
+    const upiCount = baseTotals.upiCount + sessionStats.upiCount;
+    const cashCount = baseTotals.cashCount + sessionStats.cashCount;
+    const unitsSold =
+      Math.round((baseTotals.unitsSold + sessionStats.unitsSold) * 100) / 100;
+    const grossProfit = baseTotals.grossProfit + sessionStats.grossProfit;
 
     const avgOrderValue =
       totalSalesCount > 0 ? Math.round(totalRevenue / totalSalesCount) : 0;
@@ -153,7 +238,7 @@ export default function SalesAnalyticsClient() {
       avgUnitsPerDay,
       marginPct,
     };
-  }, [sessionStats]);
+  }, [baseTotals, sessionStats]);
 
   // Filtered Ledger
   const filteredLedger = useMemo(() => {
@@ -221,7 +306,7 @@ export default function SalesAnalyticsClient() {
   const stockAfterSale = Math.max(0, selectedProduct.currentStock - safeQty);
   const exceedsStock = safeQty > selectedProduct.currentStock;
 
-  const handleRecordSale = (e: React.FormEvent) => {
+  const handleRecordSale = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (safeQty <= 0 || safeUnitPrice <= 0) {
@@ -236,13 +321,96 @@ export default function SalesAnalyticsClient() {
       return;
     }
 
+    let nextRemainingStock = stockAfterSale;
+    let recordedTotal = saleTotal;
+    let recordedId = `sale-${Date.now()}`;
+    let didPersistLive = false;
+
+    if (
+      activeShopId &&
+      isUuid(activeShopId) &&
+      selectedProduct.inventoryId &&
+      isUuid(selectedProduct.inventoryId)
+    ) {
+      setIsRecordingSale(true);
+      try {
+        const res = await createSale({
+          shop_id: activeShopId,
+          payment_method: paymentMode.toUpperCase(),
+          items: [
+            {
+              inventory_id: selectedProduct.inventoryId,
+              quantity: safeQty,
+              unit_price: safeUnitPrice,
+            },
+          ],
+        });
+        didPersistLive = true;
+        recordedId = res.sale_id;
+        recordedTotal = Math.round(Number(res.total_amount ?? saleTotal));
+        const itemOut = res.items[0];
+        if (itemOut && typeof itemOut.remaining_stock === "number") {
+          nextRemainingStock = Math.max(0, Math.floor(itemOut.remaining_stock));
+        }
+      } catch (err) {
+        showToast(
+          err instanceof ApiError
+            ? err.message
+            : "Could not record sale right now.",
+        );
+        setIsRecordingSale(false);
+        return;
+      } finally {
+        setIsRecordingSale(false);
+      }
+    }
+
+    if (didPersistLive && !hasLiveSales && activeShopId) {
+      const synthetic: SaleRecordOut = {
+        id: recordedId,
+        shop_id: activeShopId,
+        variant_id: selectedProduct.id,
+        product_name: selectedProduct.name,
+        brand: selectedProduct.brand,
+        variant_name: null,
+        quantity_sold: safeQty,
+        unit_selling_price: safeUnitPrice,
+        line_total: recordedTotal,
+        source: "MANUAL",
+        payment_method: paymentMode.toUpperCase(),
+        sold_at: new Date().toISOString(),
+      };
+      const view = buildLiveSalesView([synthetic], {
+        [selectedProduct.id]: selectedProduct.costPrice,
+      });
+      setBaseTotals(view.baseTotals);
+      setSessionStats(ZERO_SALES_TOTALS);
+      setLedger(view.ledger);
+      setChartData(view.chartData);
+      setTopProducts(view.topProducts);
+      setHasLiveSales(true);
+      setCurrentPage(1);
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.id === selectedProduct.id
+            ? { ...p, currentStock: nextRemainingStock }
+            : p,
+        ),
+      );
+      setQuantity(nextRemainingStock > 0 ? 1 : 0);
+      showToast(
+        `Sale recorded: ${selectedProduct.name} (${formatInr(recordedTotal)} via ${paymentMode}).`,
+      );
+      return;
+    }
+
     const estimatedProfit = Math.max(
       0,
       (safeUnitPrice - selectedProduct.costPrice) * safeQty,
     );
 
     const newEntry: SaleEntry = {
-      id: `sale-${Date.now()}`,
+      id: recordedId,
       productId: selectedProduct.id,
       productName: selectedProduct.name,
       brand: selectedProduct.brand,
@@ -250,28 +418,25 @@ export default function SalesAnalyticsClient() {
       quantity: safeQty,
       unitPrice: safeUnitPrice,
       costPrice: selectedProduct.costPrice,
-      totalAmount: saleTotal,
+      totalAmount: recordedTotal,
       paymentMode,
       timeLabel: getCurrentTimeLabel(),
       isToday: true,
     };
 
-    // 1. Add to ledger
     setLedger((prev) => [newEntry, ...prev]);
     setCurrentPage(1);
 
-    // 2. Deduct stock from selected product
     setProducts((prev) =>
       prev.map((p) =>
         p.id === selectedProduct.id
-          ? { ...p, currentStock: Math.max(0, p.currentStock - safeQty) }
+          ? { ...p, currentStock: nextRemainingStock }
           : p,
       ),
     );
 
-    // 3. Increment KPI metrics
     setSessionStats((prev) => ({
-      revenue: prev.revenue + saleTotal,
+      revenue: prev.revenue + recordedTotal,
       salesCount: prev.salesCount + 1,
       todayCount: prev.todayCount + 1,
       upiCount: prev.upiCount + (paymentMode === "UPI" ? 1 : 0),
@@ -280,7 +445,6 @@ export default function SalesAnalyticsClient() {
       grossProfit: prev.grossProfit + estimatedProfit,
     }));
 
-    // 4. Update latest bar in chart series
     setChartData((prev) => {
       const updateLast = (series: RevenueChartPoint[]) =>
         series.map((pt, idx) => {
@@ -288,9 +452,9 @@ export default function SalesAnalyticsClient() {
           return {
             ...pt,
             upiRevenue:
-              pt.upiRevenue + (paymentMode === "UPI" ? saleTotal : 0),
+              pt.upiRevenue + (paymentMode === "UPI" ? recordedTotal : 0),
             cashRevenue:
-              pt.cashRevenue + (paymentMode === "Cash" ? saleTotal : 0),
+              pt.cashRevenue + (paymentMode === "Cash" ? recordedTotal : 0),
           };
         });
 
@@ -301,7 +465,6 @@ export default function SalesAnalyticsClient() {
       };
     });
 
-    // 5. Update Top Selling Products
     setTopProducts((prev) => {
       const exists = prev.some((tp) => tp.productId === selectedProduct.id);
       if (exists) {
@@ -311,7 +474,7 @@ export default function SalesAnalyticsClient() {
               ? {
                   ...tp,
                   unitsSold: tp.unitsSold + safeQty,
-                  revenue: tp.revenue + saleTotal,
+                  revenue: tp.revenue + recordedTotal,
                 }
               : tp,
           )
@@ -323,16 +486,16 @@ export default function SalesAnalyticsClient() {
           productId: selectedProduct.id,
           name: selectedProduct.name,
           unitsSold: safeQty,
-          revenue: saleTotal,
+          revenue: recordedTotal,
         },
       ]
         .sort((a, b) => b.unitsSold - a.unitsSold)
         .slice(0, 4);
     });
 
-    setQuantity(stockAfterSale > 0 ? 1 : 0);
+    setQuantity(nextRemainingStock > 0 ? 1 : 0);
     showToast(
-      `Sale recorded: ${selectedProduct.name} (${formatInr(saleTotal)} via ${paymentMode}).`,
+      `Sale recorded: ${selectedProduct.name} (${formatInr(recordedTotal)} via ${paymentMode}).`,
     );
   };
 
@@ -974,13 +1137,14 @@ export default function SalesAnalyticsClient() {
               <button
                 type="submit"
                 disabled={
+                  isRecordingSale ||
                   selectedProduct.currentStock === 0 ||
                   exceedsStock ||
                   safeQty <= 0
                 }
                 className="flex h-[44px] w-full items-center justify-center gap-2 rounded-[10px] bg-[#067134] text-[14px] font-semibold text-white transition hover:bg-[#055c2a] disabled:cursor-not-allowed disabled:opacity-55"
               >
-                Record Sale
+                {isRecordingSale ? "Recording..." : "Record Sale"}
                 <ArrowRight size={15} strokeWidth={2.3} />
               </button>
             </form>

@@ -22,6 +22,10 @@ import type {
   ShopProductOffer,
 } from "./productDetailTypes";
 
+import { ApiError } from "@/lib/api/client";
+import { createEnquiry } from "@/lib/api/enquiries";
+import { isUuid } from "@/lib/api/location";
+
 function toCategorySlug(label: string): string {
   return label
     .toLowerCase()
@@ -133,6 +137,7 @@ export default function ProductDetailClient({
   const [customerPhone, setCustomerPhone] = useState("");
   const [enquiryMessage, setEnquiryMessage] = useState("");
   const [enquiryError, setEnquiryError] = useState<string | null>(null);
+  const [isSendingEnquiry, setIsSendingEnquiry] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -183,23 +188,46 @@ export default function ProductDetailClient({
     );
   };
 
-  const handleEnquirySubmit = (e: React.FormEvent) => {
+  const handleEnquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!enquiryOffer) return;
 
-    if (!customerName.trim() || !enquiryMessage.trim()) {
-      setEnquiryError("Please enter your name and message.");
+    if (!customerName.trim() || !customerPhone.trim() || !enquiryMessage.trim()) {
+      setEnquiryError("Please enter your name, phone number, and message.");
       return;
     }
 
-    setSentShopIds((prev) =>
-      prev.includes(enquiryOffer.shopId)
-        ? prev
-        : [...prev, enquiryOffer.shopId],
-    );
-    const sentToName = enquiryOffer.shopName;
-    setEnquiryOffer(null);
-    showToast(`Enquiry sent to ${sentToName}. They will respond shortly.`);
+    setEnquiryError(null);
+    setIsSendingEnquiry(true);
+
+    try {
+      if (isUuid(enquiryOffer.shopId)) {
+        await createEnquiry({
+          shop_id: enquiryOffer.shopId,
+          variant_id: enquiryOffer.variantId ?? null,
+          customer_name: customerName.trim(),
+          customer_phone: customerPhone.trim(),
+          message: enquiryMessage.trim(),
+        });
+      }
+
+      setSentShopIds((prev) =>
+        prev.includes(enquiryOffer.shopId)
+          ? prev
+          : [...prev, enquiryOffer.shopId],
+      );
+      const sentToName = enquiryOffer.shopName;
+      setEnquiryOffer(null);
+      showToast(`Enquiry sent to ${sentToName}. They will respond shortly.`);
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : "Unable to send enquiry right now. Please try again.";
+      setEnquiryError(msg);
+    } finally {
+      setIsSendingEnquiry(false);
+    }
   };
 
   const scrollToCompare = () => {
@@ -689,10 +717,11 @@ export default function ProductDetailClient({
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white hover:bg-[#055c2a]"
+                  disabled={isSendingEnquiry}
+                  className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white hover:bg-[#055c2a] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <Send size={14} />
-                  Send Enquiry
+                  {isSendingEnquiry ? "Sending..." : "Send Enquiry"}
                 </button>
               </div>
             </form>

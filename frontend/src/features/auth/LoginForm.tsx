@@ -14,7 +14,9 @@ import {
 import GoogleIcon from "@/components/common/GoogleIcon";
 import { loginUser } from "@/lib/api/auth";
 import { ApiError } from "@/lib/api/client";
+import { getMyShops } from "@/lib/api/shops";
 import {
+  decodeJwtPayload,
   getRememberedAccountType,
   saveAuthSession,
 } from "@/lib/auth/session";
@@ -76,10 +78,24 @@ export default function LoginForm() {
         password,
       });
 
+      const payload = decodeJwtPayload(tokenRes.access_token);
+      let resolvedAccountType: LoginAccountType = loginAs;
+
+      if (payload?.role !== "ADMIN") {
+        try {
+          const myShops = await getMyShops(tokenRes.access_token);
+          if (myShops.length > 0) {
+            resolvedAccountType = "shopkeeper";
+          }
+        } catch {
+          // Agar /shops/me fail ho toh selected toggle fallback rakho
+        }
+      }
+
       const session = saveAuthSession(tokenRes.access_token, {
         remember: keepSignedIn,
         email: trimmedEmail,
-        accountType: loginAs,
+        accountType: resolvedAccountType,
       });
 
       if (!session) {

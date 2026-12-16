@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -20,6 +20,19 @@ import {
 
 import { useShopkeeperWorkspace } from "@/components/shopkeeper/ShopkeeperShell";
 import {
+  buildUpsertFromRaw,
+  mapCategoryToUi,
+} from "@/features/shops/liveHelpers";
+import { getCatalogueProducts, getCategories } from "@/lib/api/catalogue";
+import { ApiError } from "@/lib/api/client";
+import {
+  adjustStock,
+  getShopInventory,
+  upsertInventory,
+  type InventoryResponse,
+} from "@/lib/api/inventory";
+import { isUuid } from "@/lib/api/location";
+import {
   INITIAL_INVENTORY_ITEMS,
   INITIAL_STOCK_MOVEMENTS,
   INVENTORY_CATEGORIES,
@@ -32,6 +45,8 @@ import type {
   InventoryStatus,
   StockMovement,
 } from "./types";
+
+type InventoryMap = Map<string, InventoryResponse>;
 
 const ITEMS_PER_PAGE = 5;
 
@@ -64,7 +79,9 @@ function StatusPill({ status }: { status: InventoryStatus }) {
 }
 
 export default function InventoryClient() {
-  const { searchQuery } = useShopkeeperWorkspace();
+  const { searchQuery, activeShop, setListedProductsCount } =
+    useShopkeeperWorkspace();
+  const activeShopId = activeShop?.id;
 
   const [items, setItems] = useState<InventoryItem[]>(INITIAL_INVENTORY_ITEMS);
   const [movements, setMovements] = useState<StockMovement[]>(
@@ -92,6 +109,67 @@ export default function InventoryClient() {
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [bulkRestockQty, setBulkRestockQty] = useState<number>(10);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const rawInventoryRef = useRef<InventoryMap>(new Map());
+  const [isUpdatingStock, setIsUpdatingStock] = useState(false);
+  const [isBulkRestocking, setIsBulkRestocking] = useState(false);
+
+  useEffect(() => {
+    if (!activeShopId || !isUuid(activeShopId)) return;
+    let cancelled = false;
+
+    Promise.all([
+      getShopInventory(activeShopId),
+      getCatalogueProducts().catch(() => []),
+      getCategories().catch(() => []),
+    ])
+      .then(([inventoryList, catalogueProducts, categories]) => {
+        if (cancelled || inventoryList.length === 0) return;
+
+        const rawMap: InventoryMap = new Map();
+        for (const inv of inventoryList) rawMap.set(inv.id, inv);
+        rawInventoryRef.current = rawMap;
+
+        const byVariant = new Map(
+          catalogueProducts
+            .filter((p) => p.default_variant?.id)
+            .map((p) => [p.default_variant!.id, p]),
+        );
+        const catById = new Map(categories.map((c) => [c.id, c]));
+
+        const mapped: InventoryItem[] = inventoryList.map((inv) => {
+          const prod = byVariant.get(inv.variant_id);
+          const cat = prod ? catById.get(prod.category_id) : undefined;
+          return {
+            id: inv.id,
+            sku:
+              prod?.default_variant?.sku ??
+              inv.variant_id.slice(0, 8).toUpperCase(),
+            name: prod?.name ?? `Item ${inv.variant_id.slice(0, 6)}`,
+            brand: prod?.brand ?? "Local Brand",
+            category: mapCategoryToUi(cat?.name),
+            currentStock: Math.max(
+              0,
+              Math.floor(Number(inv.stock_quantity ?? 0)),
+            ),
+            minLevel: Math.max(0, Math.floor(Number(inv.minimum_stock ?? 5))),
+            sellingPrice: Math.round(Number(inv.selling_price ?? 0)),
+            isLiveOnStorefront: inv.is_public,
+          };
+        });
+
+        setItems(mapped);
+        setSelectedId(mapped[0].id);
+        setListedProductsCount(mapped.length);
+      })
+      .catch(() => {
+        // Backend fail hone par sample inventory fallback active rahega
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeShopId, setListedProductsCount]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -167,6 +245,7 @@ export default function InventoryClient() {
     const target = item ?? selectedItem;
     setMode(nextMode);
     setReason(REASONS_BY_MODE[nextMode][0]);
+    if (!target) return;
     if (nextMode === "correct") {
       setQuantity(target.currentStock);
     } else if (nextMode === "remove") {
@@ -194,7 +273,7 @@ export default function InventoryClient() {
     return safeQty;
   }, [selectedItem, mode, quantity]);
 
-  const handleUpdateStock = (e: React.FormEvent) => {
+  const handleUpdateStock = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedItem) return;
 
@@ -204,7 +283,57 @@ export default function InventoryClient() {
       return;
     }
 
-    const nextStock = projectedStock;
+    let nextStock = projectedStock;
+    let nextIsPublic = selectedItem.isLiveOnStorefront;
+
+    if (activeShopId && isUuid(activeShopId) && isUuid(selectedItem.id)) {
+      setIsUpdatingStock(true);
+      try {
+        let updated: InventoryResponse;
+        if (mode === "add") {
+          updated = await adjustStock(selectedItem.id, {
+            event_type: "STOCK_ADDED",
+            quantity: safeQty,
+            source: "MANUAL_UI",
+            note: reason,
+          });
+        } else if (mode === "remove") {
+          updated = await adjustStock(selectedItem.id, {
+            event_type: "STOCK_REMOVED",
+            quantity: safeQty,
+            source: "MANUAL_UI",
+            note: reason,
+          });
+        } else {
+          const raw = rawInventoryRef.current.get(selectedItem.id);
+          if (!raw) throw new Error("Missing inventory metadata.");
+          updated = await upsertInventory(
+            buildUpsertFromRaw(raw, {
+              stock_quantity: safeQty,
+              note: reason,
+            }),
+          );
+        }
+
+        rawInventoryRef.current.set(updated.id, updated);
+        nextStock = Math.max(
+          0,
+          Math.floor(Number(updated.stock_quantity ?? 0)),
+        );
+        nextIsPublic = updated.is_public;
+      } catch (err) {
+        showToast(
+          err instanceof ApiError
+            ? err.message
+            : "Could not update stock right now.",
+        );
+        return;
+      } finally {
+        setIsUpdatingStock(false);
+      }
+    } else {
+      nextIsPublic = nextStock > 0;
+    }
 
     setItems((prev) =>
       prev.map((item) =>
@@ -212,7 +341,7 @@ export default function InventoryClient() {
           ? {
               ...item,
               currentStock: nextStock,
-              isLiveOnStorefront: nextStock > 0,
+              isLiveOnStorefront: nextIsPublic,
             }
           : item,
       ),
@@ -248,7 +377,7 @@ export default function InventoryClient() {
     [items],
   );
 
-  const handleBulkRestock = (e: React.FormEvent) => {
+  const handleBulkRestock = async (e: React.FormEvent) => {
     e.preventDefault();
     const addAmount = Math.max(1, Math.floor(bulkRestockQty));
     if (lowAndOutItems.length === 0) {
@@ -256,36 +385,92 @@ export default function InventoryClient() {
       return;
     }
 
-    const affectedIds = new Set(lowAndOutItems.map((i) => i.id));
+    const updatedById = new Map<string, number>();
+    let failedCount = 0;
 
-    setItems((prev) =>
-      prev.map((item) =>
-        affectedIds.has(item.id)
-          ? {
-              ...item,
-              currentStock: item.currentStock + addAmount,
-              isLiveOnStorefront: true,
-            }
-          : item,
-      ),
+    const liveTargets =
+      activeShopId && isUuid(activeShopId)
+        ? lowAndOutItems.filter((item) => isUuid(item.id))
+        : [];
+    const hasLiveTargets = liveTargets.length > 0;
+
+    if (hasLiveTargets) {
+      setIsBulkRestocking(true);
+      try {
+        const settled = await Promise.allSettled(
+          liveTargets.map(async (item) => {
+            const updated = await adjustStock(item.id, {
+              event_type: "STOCK_ADDED",
+              quantity: addAmount,
+              source: "BULK_RESTOCK",
+              note: "Bulk restock",
+            });
+            rawInventoryRef.current.set(updated.id, updated);
+            return {
+              id: item.id,
+              stock: Math.max(
+                0,
+                Math.floor(Number(updated.stock_quantity ?? 0)),
+              ),
+            };
+          }),
+        );
+
+        for (const res of settled) {
+          if (res.status === "fulfilled") {
+            updatedById.set(res.value.id, res.value.stock);
+          } else {
+            failedCount += 1;
+          }
+        }
+      } finally {
+        setIsBulkRestocking(false);
+      }
+    }
+
+    const affectedIds = new Set(
+      hasLiveTargets
+        ? Array.from(updatedById.keys())
+        : lowAndOutItems.map((i) => i.id),
     );
 
-    const batchMovements: StockMovement[] = lowAndOutItems
-      .slice(0, 3)
-      .map((item, idx) => ({
-        id: `mov-bulk-${Date.now()}-${idx}`,
-        productId: item.id,
-        productName: item.name,
-        mode: "add",
-        summaryLabel: `+${addAmount} units`,
-        reason: "Bulk restock",
-        timeAgo: "Just now",
-      }));
+    if (affectedIds.size > 0) {
+      setItems((prev) =>
+        prev.map((item) => {
+          if (!affectedIds.has(item.id)) return item;
+          const nextQty =
+            updatedById.get(item.id) ?? item.currentStock + addAmount;
+          return {
+            ...item,
+            currentStock: nextQty,
+            isLiveOnStorefront: isUuid(item.id)
+              ? item.isLiveOnStorefront
+              : true,
+          };
+        }),
+      );
 
-    setMovements((prev) => [...batchMovements, ...prev].slice(0, 6));
+      const batchMovements: StockMovement[] = lowAndOutItems
+        .filter((i) => affectedIds.has(i.id))
+        .slice(0, 3)
+        .map((item, idx) => ({
+          id: `mov-bulk-${Date.now()}-${idx}`,
+          productId: item.id,
+          productName: item.name,
+          mode: "add",
+          summaryLabel: `+${addAmount} units`,
+          reason: "Bulk restock",
+          timeAgo: "Just now",
+        }));
+
+      setMovements((prev) => [...batchMovements, ...prev].slice(0, 6));
+    }
+
     setBulkModalOpen(false);
     showToast(
-      `Restocked ${lowAndOutItems.length} low/out-of-stock items (+${addAmount} units each).`,
+      failedCount > 0
+        ? `Restocked ${affectedIds.size} items (${failedCount} failed).`
+        : `Restocked ${affectedIds.size} low/out-of-stock items (+${addAmount} units each).`,
     );
   };
 
@@ -305,7 +490,7 @@ export default function InventoryClient() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "krishna-kirana-inventory.csv";
+    link.download = `${activeShop?.id ?? "krishna-kirana"}-inventory.csv`;
     link.click();
     URL.revokeObjectURL(url);
     showToast("Inventory exported as CSV.");
@@ -435,9 +620,7 @@ export default function InventoryClient() {
             <select
               value={categoryFilter}
               onChange={(e) => {
-                setCategoryFilter(
-                  e.target.value as "all" | InventoryCategory,
-                );
+                setCategoryFilter(e.target.value as "all" | InventoryCategory);
                 setCurrentPage(1);
               }}
               aria-label="Filter by category"
@@ -776,9 +959,10 @@ export default function InventoryClient() {
                 {/* Submit CTA */}
                 <button
                   type="submit"
-                  className="flex h-[44px] w-full items-center justify-center gap-2 rounded-[10px] bg-[#067134] text-[14px] font-semibold text-white transition hover:bg-[#055c2a]"
+                  disabled={isUpdatingStock}
+                  className="flex h-[44px] w-full items-center justify-center gap-2 rounded-[10px] bg-[#067134] text-[14px] font-semibold text-white transition hover:bg-[#055c2a] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  Update Stock
+                  {isUpdatingStock ? "Updating..." : "Update Stock"}
                   <ArrowRight size={15} strokeWidth={2.3} />
                 </button>
               </form>
@@ -899,9 +1083,10 @@ export default function InventoryClient() {
                   </button>
                   <button
                     type="submit"
-                    className="rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white hover:bg-[#055c2a]"
+                    disabled={isBulkRestocking}
+                    className="rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white transition hover:bg-[#055c2a] disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    Apply Bulk Restock
+                    {isBulkRestocking ? "Restocking..." : "Apply Bulk Restock"}
                   </button>
                 </div>
               </form>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -21,6 +21,15 @@ import {
 } from "lucide-react";
 
 import { useShopkeeperWorkspace } from "@/components/shopkeeper/ShopkeeperShell";
+import { getCatalogueProducts } from "@/lib/api/catalogue";
+import { ApiError } from "@/lib/api/client";
+import { getShopEnquiries, updateEnquiryStatus } from "@/lib/api/enquiries";
+import {
+  getShopInventory,
+  upsertInventory,
+  type InventoryResponse,
+} from "@/lib/api/inventory";
+import { isUuid } from "@/lib/api/location";
 import {
   DEMO_SHOP,
   INITIAL_DEMAND_ROWS,
@@ -35,6 +44,9 @@ import type {
   SmartRecommendationItem,
   StockStatus,
 } from "./dashboardTypes";
+import { buildUpsertFromRaw, formatRelativeTime } from "./liveHelpers";
+
+type InventoryMap = Map<string, InventoryResponse>;
 
 function computeStockStatus(units: number | null): StockStatus {
   if (units === null) return "not_listed";
@@ -80,7 +92,9 @@ export default function ShopkeeperDashboardClient() {
     dateRange,
     setListedProductsCount,
     setPendingInquiriesCount,
+    activeShop,
   } = useShopkeeperWorkspace();
+  const activeShopId = activeShop?.id;
 
   const [rows, setRows] = useState<DemandStockRow[]>(INITIAL_DEMAND_ROWS);
   const [inquiries, setInquiries] =
@@ -102,6 +116,93 @@ export default function ShopkeeperDashboardClient() {
   const [showAllInquiries, setShowAllInquiries] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  const rawInventoryRef = useRef<InventoryMap>(new Map());
+  const [hasLiveInventory, setHasLiveInventory] = useState(false);
+  const [hasLiveEnquiries, setHasLiveEnquiries] = useState(false);
+  const [isSavingStock, setIsSavingStock] = useState(false);
+  const [replyingBusyId, setReplyingBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeShopId || !isUuid(activeShopId)) return;
+    let cancelled = false;
+
+    Promise.all([
+      getShopInventory(activeShopId).catch(() => null),
+      getCatalogueProducts().catch(() => null),
+      getShopEnquiries(activeShopId).catch(() => null),
+    ]).then(([inventoryList, catalogueProducts, enquiryList]) => {
+      if (cancelled) return;
+
+      if (inventoryList && inventoryList.length > 0) {
+        const rawMap: InventoryMap = new Map();
+        for (const inv of inventoryList) rawMap.set(inv.id, inv);
+        rawInventoryRef.current = rawMap;
+
+        const byVariant = new Map(
+          (catalogueProducts ?? [])
+            .filter((p) => p.default_variant?.id)
+            .map((p) => [p.default_variant!.id, p]),
+        );
+
+        const mappedRows: DemandStockRow[] = inventoryList.map((inv) => {
+          const prod = byVariant.get(inv.variant_id);
+          const qty = Math.max(0, Math.floor(Number(inv.stock_quantity ?? 0)));
+          const minLevel = Math.max(
+            1,
+            Math.floor(Number(inv.minimum_stock ?? 4)),
+          );
+          const status: StockStatus =
+            qty <= 0
+              ? "out_of_stock"
+              : qty <= minLevel
+                ? "low_stock"
+                : "in_stock";
+
+          return {
+            id: inv.id,
+            productName: prod?.name ?? `Item ${inv.variant_id.slice(0, 6)}`,
+            brand: prod?.brand ?? "Local Store",
+            localDemandLabel: inv.is_public ? "Listed publicly" : "Hidden",
+            stockUnits: qty,
+            status,
+            sellingPrice: Math.round(Number(inv.selling_price ?? 0)),
+          };
+        });
+
+        setRows(mappedRows);
+        setEditingRowId(mappedRows[0].id);
+        setListedProductsCount(mappedRows.length);
+        setHasLiveInventory(true);
+      }
+
+      if (enquiryList) {
+        const mappedEnquiries: CustomerInquiryItem[] = enquiryList.map(
+          (enq) => {
+            const upper = enq.status.toUpperCase();
+            return {
+              id: enq.id,
+              question: enq.message,
+              customerName: enq.customer_name,
+              distanceLabel: enq.customer_phone ?? "Customer",
+              timeAgo: formatRelativeTime(enq.created_at),
+              replied: upper !== "NEW" && upper !== "OPEN",
+            };
+          },
+        );
+
+        setInquiries(mappedEnquiries);
+        setPendingInquiriesCount(
+          mappedEnquiries.filter((i) => !i.replied).length,
+        );
+        setHasLiveEnquiries(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeShopId, setListedProductsCount, setPendingInquiriesCount]);
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
@@ -118,13 +219,20 @@ export default function ShopkeeperDashboardClient() {
 
   const kpi = KPI_BY_RANGE[dateRange];
 
-  const lowStockCount = useMemo(
-    () =>
-      rows.filter(
-        (r) => r.status === "low_stock" || r.status === "out_of_stock",
-      ).length + 4,
-    [rows],
-  );
+  const shopName = activeShop?.name ?? DEMO_SHOP.name;
+  const shopAddress = activeShop
+    ? `${activeShop.address_line}, ${activeShop.city}, ${activeShop.state}`
+    : DEMO_SHOP.fullAddress;
+  const totalInquiriesDisplay = hasLiveEnquiries
+    ? inquiries.length
+    : kpi.totalInquiries;
+
+  const lowStockCount = useMemo(() => {
+    const count = rows.filter(
+      (r) => r.status === "low_stock" || r.status === "out_of_stock",
+    ).length;
+    return hasLiveInventory ? count : count + 4;
+  }, [rows, hasLiveInventory]);
 
   const pendingInquiries = useMemo(
     () => inquiries.filter((inq) => !inq.replied),
@@ -160,23 +268,51 @@ export default function ShopkeeperDashboardClient() {
     setStockModalOpen(true);
   };
 
-  const handleSaveStock = (e: React.FormEvent) => {
+  const handleSaveStock = async (e: React.FormEvent) => {
     e.preventDefault();
     const safeQty = Math.max(0, Math.floor(draftStockQty));
+    const targetRow = rows.find((r) => r.id === editingRowId);
+    if (!targetRow) return;
+
+    if (activeShopId && isUuid(activeShopId) && isUuid(targetRow.id)) {
+      const raw = rawInventoryRef.current.get(targetRow.id);
+      if (raw) {
+        setIsSavingStock(true);
+        try {
+          const updated = await upsertInventory(
+            buildUpsertFromRaw(raw, {
+              stock_quantity: safeQty,
+              note: "Quick stock update from dashboard",
+            }),
+          );
+          rawInventoryRef.current.set(updated.id, updated);
+        } catch (err) {
+          showToast(
+            err instanceof ApiError
+              ? err.message
+              : "Could not update stock right now.",
+          );
+          return;
+        } finally {
+          setIsSavingStock(false);
+        }
+      }
+    }
+
+    if (targetRow.status === "not_listed") {
+      setListedProductsCount((c) => c + 1);
+    }
 
     setRows((prev) =>
-      prev.map((row) => {
-        if (row.id !== editingRowId) return row;
-        const wasUnlisted = row.status === "not_listed";
-        if (wasUnlisted) {
-          setListedProductsCount((c) => c + 1);
-        }
-        return {
-          ...row,
-          stockUnits: safeQty,
-          status: computeStockStatus(safeQty),
-        };
-      }),
+      prev.map((row) =>
+        row.id === editingRowId
+          ? {
+              ...row,
+              stockUnits: safeQty,
+              status: computeStockStatus(safeQty),
+            }
+          : row,
+      ),
     );
 
     setStockModalOpen(false);
@@ -195,9 +331,25 @@ export default function ShopkeeperDashboardClient() {
     showToast(`${row.productName} added to your shop (10 units).`);
   };
 
-  const handleSendReply = (inqId: string) => {
+  const handleSendReply = async (inqId: string) => {
     const text = replyDraft.trim();
     if (!text) return;
+
+    if (isUuid(inqId)) {
+      setReplyingBusyId(inqId);
+      try {
+        await updateEnquiryStatus(inqId, "REPLIED");
+      } catch (err) {
+        showToast(
+          err instanceof ApiError
+            ? err.message
+            : "Could not mark enquiry as replied.",
+        );
+        return;
+      } finally {
+        setReplyingBusyId(null);
+      }
+    }
 
     setInquiries((prev) =>
       prev.map((item) =>
@@ -209,7 +361,9 @@ export default function ShopkeeperDashboardClient() {
     setPendingInquiriesCount((c) => Math.max(0, c - 1));
     setReplyingId(null);
     setReplyDraft("");
-    showToast("Reply sent to customer.");
+    showToast(
+      isUuid(inqId) ? "Enquiry marked as replied." : "Reply sent to customer.",
+    );
   };
 
   const handleAddRecommendation = (rec: SmartRecommendationItem) => {
@@ -252,7 +406,7 @@ export default function ShopkeeperDashboardClient() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${DEMO_SHOP.id}-stock-sheet.csv`;
+    link.download = `${activeShop?.id ?? DEMO_SHOP.id}-stock-sheet.csv`;
     link.click();
     URL.revokeObjectURL(url);
     showToast("Stock sheet exported as CSV.");
@@ -277,7 +431,7 @@ export default function ShopkeeperDashboardClient() {
             Welcome back, {ownerFirstName}!
           </h2>
           <p className="mt-1 text-[13.5px] font-medium text-[#2c3c32]">
-            {DEMO_SHOP.name} • {DEMO_SHOP.fullAddress}
+            {shopName} • {shopAddress}
           </p>
           <p className="mt-0.5 text-[13px] text-[#4b5e52]">
             {isStoreOpen
@@ -297,7 +451,7 @@ export default function ShopkeeperDashboardClient() {
 
           <button
             type="button"
-            onClick={() => openStockModalForRow(rows[0])}
+            onClick={() => rows[0] && openStockModalForRow(rows[0])}
             className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#c8dfd0] bg-white px-4 py-2.5 text-[13.5px] font-semibold text-[#17251d] transition hover:border-[#067134] hover:text-[#067134]"
           >
             <RefreshCw size={15} />
@@ -354,7 +508,7 @@ export default function ShopkeeperDashboardClient() {
 
           <div className="mt-3">
             <p className="text-[24px] font-extrabold tracking-[-0.025em] text-[#0c130f]">
-              {kpi.totalInquiries} inquiries
+              {totalInquiriesDisplay} inquiries
             </p>
             <div className="mt-1 flex items-center justify-between gap-2 text-[12.5px]">
               <span className="text-[#5c6860]">
@@ -625,8 +779,9 @@ export default function ShopkeeperDashboardClient() {
                       />
                       <button
                         type="button"
+                        disabled={replyingBusyId === inq.id}
                         onClick={() => handleSendReply(inq.id)}
-                        className="inline-flex h-9 items-center justify-center rounded-lg bg-[#067134] px-3 text-white hover:bg-[#055c2a]"
+                        className="inline-flex h-9 items-center justify-center rounded-lg bg-[#067134] px-3 text-white transition hover:bg-[#055c2a] disabled:cursor-not-allowed disabled:opacity-60"
                         aria-label="Send reply"
                       >
                         <Send size={14} />
@@ -645,7 +800,7 @@ export default function ShopkeeperDashboardClient() {
               >
                 {showAllInquiries
                   ? "Show fewer inquiries"
-                  : `View all inquiries (${kpi.totalInquiries})`}
+                  : `View all inquiries (${totalInquiriesDisplay})`}
                 <ArrowRight size={14} />
               </button>
             </div>
@@ -829,9 +984,10 @@ export default function ShopkeeperDashboardClient() {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white hover:bg-[#055c2a]"
+                  disabled={isSavingStock}
+                  className="rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white transition hover:bg-[#055c2a] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  Save Stock
+                  {isSavingStock ? "Saving..." : "Save Stock"}
                 </button>
               </div>
             </form>

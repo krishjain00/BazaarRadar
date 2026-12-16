@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   Check,
@@ -28,6 +28,27 @@ import type {
   PendingShopItem,
 } from "./types";
 
+import {
+  getAdminOverview,
+  getAdminShops,
+  updateShopStatus,
+  type AdminOverviewOut,
+} from "@/lib/api/admin";
+import { createCategory, getCategories } from "@/lib/api/catalogue";
+import { ApiError } from "@/lib/api/client";
+import { isUuid } from "@/lib/api/location";
+
+function inferAreaKey(
+  addressLine: string,
+  city: string,
+): PendingShopItem["areaKey"] {
+  const text = `${addressLine} ${city}`.toLowerCase();
+  if (text.includes("malviya")) return "Malviya Nagar";
+  if (text.includes("mansarovar")) return "Mansarovar";
+  if (text.includes("vaishali")) return "Vaishali Nagar";
+  return "Tonk Road & Others";
+}
+
 export default function AdminDashboardClient() {
   const {
     searchQuery,
@@ -54,6 +75,87 @@ export default function AdminDashboardClient() {
   const [categories, setCategories] = useState<string[]>(PLATFORM_CATEGORIES);
   const [newCategoryInput, setNewCategoryInput] = useState("");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [overview, setOverview] = useState<AdminOverviewOut | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    Promise.all([
+      getAdminOverview().catch(() => null),
+      getCategories().catch(() => null),
+      getAdminShops().catch(() => null),
+    ]).then(([overviewRes, categoryList, shopList]) => {
+      if (cancelled) return;
+      if (overviewRes) {
+        setOverview(overviewRes);
+        setActiveShopsCount(overviewRes.active_shops);
+        setLiveShopsCount(overviewRes.total_shops);
+        setCatalogueCount(overviewRes.total_products);
+      }
+      if (categoryList && categoryList.length > 0) {
+        setCategories(categoryList.map((c) => c.name));
+      }
+      if (shopList && shopList.length > 0) {
+        const mapped: PendingShopItem[] = shopList.map((s) => {
+          const upper = s.status.toUpperCase();
+          const status: PendingShopItem["status"] =
+            upper === "PENDING"
+              ? "pending"
+              : upper === "ACTIVE" || upper === "APPROVED"
+                ? "approved"
+                : "rejected";
+
+          return {
+            id: s.id,
+            shopName: s.name,
+            ownerName: s.owner_name,
+            locality: `${s.city}, ${s.state}`,
+            areaKey: inferAreaKey(s.address_line, s.city),
+            mode:
+              s.participation_mode.toUpperCase() === "INTELLIGENCE"
+                ? "Intelligence"
+                : "Basic",
+            status,
+            phone: s.phone,
+            address: `${s.address_line}, ${s.city}, ${s.state}`,
+            submittedAt: upper === "PENDING" ? "Awaiting review" : "Verified",
+            initialCatalogCount: s.inventory_count,
+          };
+        });
+
+        const order = { pending: 0, approved: 1, rejected: 2 };
+        mapped.sort((a, b) => order[a.status] - order[b.status]);
+
+        setShops(mapped);
+        setPendingApprovalsCount(
+          mapped.filter((s) => s.status === "pending").length,
+        );
+
+        const activeMapped = mapped.filter((s) => s.status === "approved");
+        if (activeMapped.length > 0) {
+          const counts = new Map<PendingShopItem["areaKey"], number>([
+            ["Malviya Nagar", 0],
+            ["Mansarovar", 0],
+            ["Vaishali Nagar", 0],
+            ["Tonk Road & Others", 0],
+          ]);
+          for (const item of activeMapped) {
+            counts.set(item.areaKey, (counts.get(item.areaKey) ?? 0) + 1);
+          }
+          setLocalities(
+            Array.from(counts.entries()).map(([locality, shopCount]) => ({
+              locality,
+              shopCount,
+            })),
+          );
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [setCatalogueCount, setPendingApprovalsCount]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -93,8 +195,19 @@ export default function AdminDashboardClient() {
 
   const maxLocalityCount = Math.max(...localities.map((l) => l.shopCount), 1);
 
-  const handleApproveShop = (shop: PendingShopItem) => {
+  const handleApproveShop = async (shop: PendingShopItem) => {
     if (shop.status !== "pending") return;
+
+    if (isUuid(shop.id)) {
+      try {
+        await updateShopStatus(shop.id, "ACTIVE");
+      } catch (err) {
+        showToast(
+          err instanceof ApiError ? err.message : "Could not approve shop.",
+        );
+        return;
+      }
+    }
 
     setShops((prev) =>
       prev.map((item) =>
@@ -102,7 +215,6 @@ export default function AdminDashboardClient() {
       ),
     );
     setActiveShopsCount((c) => c + 1);
-    setLiveShopsCount((c) => c + 1);
     setPendingApprovalsCount((c) => Math.max(0, c - 1));
     setLocalities((prev) =>
       prev.map((loc) =>
@@ -115,8 +227,19 @@ export default function AdminDashboardClient() {
     showToast(`${shop.shopName} approved and published on BazaarRadar.`);
   };
 
-  const handleRejectShop = (shop: PendingShopItem) => {
+  const handleRejectShop = async (shop: PendingShopItem) => {
     if (shop.status !== "pending") return;
+
+    if (isUuid(shop.id)) {
+      try {
+        await updateShopStatus(shop.id, "REJECTED");
+      } catch (err) {
+        showToast(
+          err instanceof ApiError ? err.message : "Could not reject shop.",
+        );
+        return;
+      }
+    }
 
     setShops((prev) =>
       prev.map((item) =>
@@ -161,7 +284,7 @@ export default function AdminDashboardClient() {
     showToast("Platform verification report exported as CSV.");
   };
 
-  const handleAddCategory = (e: React.FormEvent) => {
+  const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = newCategoryInput.trim();
     if (!cleaned) return;
@@ -169,9 +292,23 @@ export default function AdminDashboardClient() {
       showToast("Category already exists.");
       return;
     }
-    setCategories((prev) => [...prev, cleaned]);
-    setNewCategoryInput("");
-    showToast(`Category "${cleaned}" added.`);
+
+    const slug = cleaned
+      .toLowerCase()
+      .replace(/&/g, "and")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+
+    try {
+      await createCategory({ name: cleaned, slug, parent_category_id: null });
+      setCategories((prev) => [...prev, cleaned]);
+      setNewCategoryInput("");
+      showToast(`Category "${cleaned}" saved.`);
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : "Could not add category.",
+      );
+    }
   };
 
   return (
@@ -201,7 +338,9 @@ export default function AdminDashboardClient() {
             {activeShopsCount} shops
           </p>
           <p className="mt-1 text-[12.5px] text-[#5c6860]">
-            {liveShopsCount} live on platform
+            {overview
+              ? `${overview.total_shops} total registered`
+              : `${liveShopsCount} live on platform`}
           </p>
         </div>
 
@@ -217,7 +356,9 @@ export default function AdminDashboardClient() {
             </span>
           </div>
           <p className="mt-3 text-[24px] font-extrabold tracking-[-0.025em] text-[#0c130f]">
-            {pendingApprovalsCount} shops
+            {overview
+              ? `${overview.total_users.toLocaleString("en-IN")} users`
+              : kpi.usersCount}
           </p>
           <p className="mt-1 text-[12.5px] text-[#5c6860]">
             Awaiting verification

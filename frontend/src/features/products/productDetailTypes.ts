@@ -4,6 +4,7 @@ export type OfferSortMode = "lowest_price" | "nearest";
 
 export interface ShopProductOffer {
   shopId: string;
+  variantId?: string;
   shopName: string;
   addressShort: string;
   distanceKm: number;

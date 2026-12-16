@@ -74,7 +74,7 @@ const SLUG_ALIASES: Record<string, string> = {
   "household-needs": "household",
 };
 
-function normalizeSlug(raw: string): string {
+export function normalizeSlug(raw: string): string {
   const cleaned = decodeURIComponent(raw)
     .trim()
     .toLowerCase()

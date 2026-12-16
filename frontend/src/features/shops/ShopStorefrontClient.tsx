@@ -20,6 +20,10 @@ import {
   X,
 } from "lucide-react";
 
+import { ApiError } from "@/lib/api/client";
+import { createEnquiry } from "@/lib/api/enquiries";
+import { isUuid } from "@/lib/api/location";
+
 import type { TopCategoryChip } from "@/features/discovery/types";
 import { getAuthSession } from "@/lib/auth/session";
 import type { ShopProductSort, ShopStorefrontView } from "./storefrontTypes";
@@ -52,6 +56,7 @@ export default function ShopStorefrontClient({
   const [customerPhone, setCustomerPhone] = useState("");
   const [enquiryMessage, setEnquiryMessage] = useState("");
   const [enquiryError, setEnquiryError] = useState<string | null>(null);
+  const [isSendingEnquiry, setIsSendingEnquiry] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,15 +88,38 @@ export default function ShopStorefrontClient({
     setEnquiryOpen(true);
   };
 
-  const handleEnquirySubmit = (e: React.FormEvent) => {
+  const handleEnquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerName.trim() || !enquiryMessage.trim()) {
-      setEnquiryError("Please enter your name and message.");
+    if (!customerName.trim() || !customerPhone.trim() || !enquiryMessage.trim()) {
+      setEnquiryError("Please enter your name, phone number, and message.");
       return;
     }
 
-    setEnquiryOpen(false);
-    showToast(`Enquiry sent to ${shop.name}. They will reply shortly.`);
+    setEnquiryError(null);
+    setIsSendingEnquiry(true);
+
+    try {
+      if (isUuid(shop.id)) {
+        await createEnquiry({
+          shop_id: shop.id,
+          variant_id: null,
+          customer_name: customerName.trim(),
+          customer_phone: customerPhone.trim(),
+          message: enquiryMessage.trim(),
+        });
+      }
+
+      setEnquiryOpen(false);
+      showToast(`Enquiry sent to ${shop.name}. They will reply shortly.`);
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : "Unable to send enquiry right now. Please try again.";
+      setEnquiryError(msg);
+    } finally {
+      setIsSendingEnquiry(false);
+    }
   };
 
   const filteredProducts = useMemo(() => {

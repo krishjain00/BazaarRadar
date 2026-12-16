@@ -14,6 +14,7 @@ export type SalesCategory =
 
 export interface SaleProductOption {
   id: string;
+  inventoryId?: string;
   name: string;
   brand: string;
   category: SalesCategory;

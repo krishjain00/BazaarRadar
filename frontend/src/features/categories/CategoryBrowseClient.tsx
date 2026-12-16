@@ -92,7 +92,12 @@ export default function CategoryBrowseClient({
     });
 
     return [...list].sort((a, b) => {
-      if (sortBy === "price_asc") return a.minPrice - b.minPrice;
+      if (sortBy === "price_asc") {
+        if (a.minPrice <= 0 && b.minPrice <= 0) return 0;
+        if (a.minPrice <= 0) return 1;
+        if (b.minPrice <= 0) return -1;
+        return a.minPrice - b.minPrice;
+      }
       if (sortBy === "price_desc") return b.minPrice - a.minPrice;
       if (sortBy === "nearest") {
         return a.nearestDistanceKm - b.nearestDistanceKm;
@@ -320,11 +325,24 @@ export default function CategoryBrowseClient({
           {filteredProducts.length === 0 ? (
             <div className="rounded-[20px] border border-[#e3ece6] bg-white px-6 py-14 text-center">
               <p className="text-[16.5px] font-bold text-[#0d1410]">
-                No products match your filters in {category.name}
+                {products.length === 0
+                  ? `No products listed in ${category.name} yet`
+                  : `No products match your filters in ${category.name}`}
               </p>
               <p className="mt-1 text-[13.5px] text-[#556259]">
-                Try switching subcategories or clearing your search query.
+                {products.length === 0
+                  ? "Check back soon as nearby shops add items to this category."
+                  : "Try switching subcategories or clearing your search query."}
               </p>
+              {products.length > 0 && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="mt-5 rounded-[10px] bg-[#067134] px-5 py-2.5 text-[13.5px] font-semibold text-white transition hover:bg-[#055c2a]"
+                >
+                  Reset filters
+                </button>
+              )}
               <button
                 type="button"
                 onClick={resetFilters}
@@ -407,9 +425,11 @@ export default function CategoryBrowseClient({
 
                       <div className="mt-2.5 flex flex-wrap items-baseline gap-2">
                         <span className="text-[17px] font-extrabold text-[#0c130f]">
-                          {item.minPrice === item.maxPrice
-                            ? `₹${item.minPrice}`
-                            : `₹${item.minPrice} – ₹${item.maxPrice}`}
+                          {item.minPrice <= 0
+                            ? "Price on enquiry"
+                            : item.minPrice === item.maxPrice
+                              ? `₹${item.minPrice}`
+                              : `₹${item.minPrice} – ₹${item.maxPrice}`}
                         </span>
                         {item.mrp > item.minPrice && (
                           <span className="text-[12.5px] text-[#6d7a72] line-through">

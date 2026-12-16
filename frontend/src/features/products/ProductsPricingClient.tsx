@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   AlertCircle,
@@ -21,6 +21,26 @@ import {
 
 import { useShopkeeperWorkspace } from "@/components/shopkeeper/ShopkeeperShell";
 import {
+  buildUpsertFromRaw,
+  inferBaseUnit,
+  mapCategoryToUi,
+} from "@/features/shops/liveHelpers";
+import {
+  addShopProductListing,
+  createCatalogueProduct,
+  getCatalogueProducts,
+  getCategories,
+  type CategoryResponse,
+  type ProductResponse,
+} from "@/lib/api/catalogue";
+import { ApiError } from "@/lib/api/client";
+import {
+  getShopInventory,
+  upsertInventory,
+  type InventoryResponse,
+} from "@/lib/api/inventory";
+import { isUuid } from "@/lib/api/location";
+import {
   INITIAL_SHARED_CATALOGUE,
   INITIAL_STORE_PRODUCTS,
   PRODUCT_CATEGORIES,
@@ -31,6 +51,9 @@ import type {
   SharedCatalogueItem,
   StoreProductItem,
 } from "./types";
+
+type InventoryMap = Map<string, InventoryResponse>;
+type ProductMap = Map<string, ProductResponse>;
 
 const ITEMS_PER_PAGE = 5;
 
@@ -93,7 +116,9 @@ function getPricePositionBadge(item: StoreProductItem) {
 
 export default function ProductsPricingClient() {
   const searchParams = useSearchParams();
-  const { searchQuery, setListedProductsCount } = useShopkeeperWorkspace();
+  const { searchQuery, setListedProductsCount, activeShop } =
+    useShopkeeperWorkspace();
+  const activeShopId = activeShop?.id;
 
   const [products, setProducts] = useState<StoreProductItem[]>(
     INITIAL_STORE_PRODUCTS,
@@ -143,6 +168,20 @@ export default function ProductsPricingClient() {
   const [newVisible, setNewVisible] = useState(true);
   const [newFormError, setNewFormError] = useState<string | null>(null);
 
+  const rawInventoryRef = useRef<InventoryMap>(new Map());
+  const backendProductsRef = useRef<ProductMap>(new Map());
+  const [backendCategories, setBackendCategories] = useState<
+    CategoryResponse[]
+  >([]);
+  const [sharedCatalogue, setSharedCatalogue] = useState<SharedCatalogueItem[]>(
+    INITIAL_SHARED_CATALOGUE,
+  );
+  const [isSavingPrice, setIsSavingPrice] = useState(false);
+  const [isCreatingProduct, setIsCreatingProduct] = useState(false);
+  const [addingCatalogueId, setAddingCatalogueId] = useState<string | null>(
+    null,
+  );
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
@@ -150,14 +189,100 @@ export default function ProductsPricingClient() {
     }, 3000);
   };
 
-  const selectProductForEdit = (item: StoreProductItem) => {
+  const selectProductForEdit = useCallback((item: StoreProductItem) => {
     setSelectedId(item.id);
     setDraftSellingPrice(item.sellingPrice);
     setDraftMrp(item.mrp);
     setDraftCostPrice(item.costPrice);
     setDraftVisible(item.visibleOnStorefront);
     setDraftShowPrice(item.showPricePublicly);
-  };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const hasShop = Boolean(activeShopId && isUuid(activeShopId));
+
+    Promise.all([
+      getCategories().catch(() => null),
+      getCatalogueProducts().catch(() => null),
+      hasShop
+        ? getShopInventory(activeShopId!).catch(() => null)
+        : Promise.resolve(null),
+    ]).then(([categories, catalogueProducts, inventoryList]) => {
+      if (cancelled) return;
+
+      const catList = categories ?? [];
+      if (categories) setBackendCategories(catList);
+      const catById = new Map(catList.map((c) => [c.id, c]));
+
+      if (catalogueProducts && catalogueProducts.length > 0) {
+        const prodMap: ProductMap = new Map();
+        for (const p of catalogueProducts) prodMap.set(p.id, p);
+        backendProductsRef.current = prodMap;
+
+        setSharedCatalogue(
+          catalogueProducts.map((p) => ({
+            id: p.id,
+            name: p.name,
+            brand: p.brand ?? "Local Brand",
+            category: mapCategoryToUi(catById.get(p.category_id)?.name),
+            mrp: 100,
+            localAvgPrice: 95,
+            estimatedCost: 80,
+            localSearches: 0,
+          })),
+        );
+      }
+
+      if (inventoryList && inventoryList.length > 0) {
+        const rawMap: InventoryMap = new Map();
+        for (const inv of inventoryList) rawMap.set(inv.id, inv);
+        rawInventoryRef.current = rawMap;
+
+        const byVariant = new Map(
+          (catalogueProducts ?? [])
+            .filter((p) => p.default_variant?.id)
+            .map((p) => [p.default_variant!.id, p]),
+        );
+
+        const existingProdIds: string[] = [];
+        const mapped: StoreProductItem[] = inventoryList.map((inv) => {
+          const prod = byVariant.get(inv.variant_id);
+          if (prod) existingProdIds.push(prod.id);
+          const selling = Math.round(Number(inv.selling_price ?? 0));
+          const cost = Math.round(
+            Number(inv.purchase_price ?? Math.round(selling * 0.82)),
+          );
+          return {
+            id: inv.id,
+            sku:
+              prod?.default_variant?.sku ??
+              inv.variant_id.slice(0, 8).toUpperCase(),
+            name: prod?.name ?? `Item ${inv.variant_id.slice(0, 6)}`,
+            brand: prod?.brand ?? "Local Brand",
+            category: mapCategoryToUi(
+              prod ? catById.get(prod.category_id)?.name : undefined,
+            ),
+            sellingPrice: selling,
+            mrp: Math.max(selling, Math.ceil((selling * 1.1) / 5) * 5),
+            costPrice: cost,
+            localAvgPrice: selling,
+            visibleOnStorefront: inv.is_public,
+            showPricePublicly: inv.price_is_public,
+          };
+        });
+
+        setProducts(mapped);
+        setAddedCatalogueIds(existingProdIds);
+        selectProductForEdit(mapped[0]);
+        setListedProductsCount(mapped.length);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeShopId, selectProductForEdit, setListedProductsCount]);
 
   const selectedProduct =
     products.find((p) => p.id === selectedId) ?? products[0];
@@ -199,7 +324,10 @@ export default function ProductsPricingClient() {
     return products.filter((item) => {
       if (activeTab === "visible" && !item.visibleOnStorefront) return false;
       if (activeTab === "hidden" && item.visibleOnStorefront) return false;
-      if (activeTab === "above_market" && item.sellingPrice <= item.localAvgPrice) {
+      if (
+        activeTab === "above_market" &&
+        item.sellingPrice <= item.localAvgPrice
+      ) {
         return false;
       }
 
@@ -238,8 +366,28 @@ export default function ProductsPricingClient() {
       ? ((draftMarginAmount / draftSellingPrice) * 100).toFixed(1)
       : "0.0";
 
-  const handleToggleRowVisibility = (item: StoreProductItem) => {
+  const handleToggleRowVisibility = async (item: StoreProductItem) => {
     const nextVisible = !item.visibleOnStorefront;
+
+    if (activeShopId && isUuid(activeShopId) && isUuid(item.id)) {
+      const raw = rawInventoryRef.current.get(item.id);
+      if (raw) {
+        try {
+          const updated = await upsertInventory(
+            buildUpsertFromRaw(raw, { is_public: nextVisible }),
+          );
+          rawInventoryRef.current.set(updated.id, updated);
+        } catch (err) {
+          showToast(
+            err instanceof ApiError
+              ? err.message
+              : "Could not update visibility.",
+          );
+          return;
+        }
+      }
+    }
+
     setProducts((prev) =>
       prev.map((p) =>
         p.id === item.id ? { ...p, visibleOnStorefront: nextVisible } : p,
@@ -253,13 +401,40 @@ export default function ProductsPricingClient() {
     );
   };
 
-  const handleSaveEditorChanges = (e: React.FormEvent) => {
+  const handleSaveEditorChanges = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedProduct) return;
 
     const cleanSelling = Math.max(1, Math.round(draftSellingPrice));
     const cleanMrp = Math.max(cleanSelling, Math.round(draftMrp));
     const cleanCost = Math.max(0, Math.round(draftCostPrice));
+
+    if (activeShopId && isUuid(activeShopId) && isUuid(selectedProduct.id)) {
+      const raw = rawInventoryRef.current.get(selectedProduct.id);
+      if (raw) {
+        setIsSavingPrice(true);
+        try {
+          const updated = await upsertInventory(
+            buildUpsertFromRaw(raw, {
+              selling_price: cleanSelling,
+              purchase_price: cleanCost,
+              is_public: draftVisible,
+              price_is_public: draftShowPrice,
+            }),
+          );
+          rawInventoryRef.current.set(updated.id, updated);
+        } catch (err) {
+          showToast(
+            err instanceof ApiError
+              ? err.message
+              : "Could not save pricing changes.",
+          );
+          return;
+        } finally {
+          setIsSavingPrice(false);
+        }
+      }
+    }
 
     setProducts((prev) =>
       prev.map((p) =>
@@ -282,12 +457,62 @@ export default function ProductsPricingClient() {
     showToast(`Saved pricing updates for ${selectedProduct.name}.`);
   };
 
-  const handleAddFromSharedCatalogue = (catItem: SharedCatalogueItem) => {
+  const handleAddFromSharedCatalogue = async (catItem: SharedCatalogueItem) => {
     if (addedCatalogueIds.includes(catItem.id)) return;
 
+    let itemId = catItem.id;
+    let itemSku = `BR-CAT-${products.length + 1}`;
+
+    if (activeShopId && isUuid(activeShopId) && isUuid(catItem.id)) {
+      const prod = backendProductsRef.current.get(catItem.id);
+      const variantId = prod?.default_variant?.id;
+      if (!variantId) {
+        showToast("This catalogue item does not have a default variant.");
+        return;
+      }
+
+      setAddingCatalogueId(catItem.id);
+      try {
+        try {
+          await addShopProductListing(activeShopId, {
+            variant_id: variantId,
+            is_public: true,
+          });
+        } catch (err) {
+          if (!(err instanceof ApiError && err.status === 409)) throw err;
+        }
+
+        const inv = await upsertInventory({
+          shop_id: activeShopId,
+          variant_id: variantId,
+          stock_quantity: 10,
+          selling_price: Math.max(1, catItem.localAvgPrice),
+          purchase_price: catItem.estimatedCost,
+          minimum_stock: 5,
+          is_public: true,
+          price_is_public: true,
+          stock_status_is_public: true,
+        });
+
+        rawInventoryRef.current.set(inv.id, inv);
+        itemId = inv.id;
+        itemSku =
+          prod?.default_variant?.sku ?? variantId.slice(0, 8).toUpperCase();
+      } catch (err) {
+        showToast(
+          err instanceof ApiError
+            ? err.message
+            : "Could not add item from shared catalogue.",
+        );
+        return;
+      } finally {
+        setAddingCatalogueId(null);
+      }
+    }
+
     const newItem: StoreProductItem = {
-      id: catItem.id,
-      sku: `BR-CAT-${products.length + 1}`,
+      id: itemId,
+      sku: itemSku,
       name: catItem.name,
       brand: catItem.brand,
       category: catItem.category,
@@ -307,7 +532,7 @@ export default function ProductsPricingClient() {
     showToast(`${catItem.name} added to your store catalog.`);
   };
 
-  const handleCreateCustomProduct = (e: React.FormEvent) => {
+  const handleCreateCustomProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     setNewFormError(null);
 
@@ -322,9 +547,87 @@ export default function ProductsPricingClient() {
       return;
     }
 
+    let createdId = `prod-${Date.now()}`;
+    let createdSku = `BR-NEW-${products.length + 1}`;
+
+    if (activeShopId && isUuid(activeShopId)) {
+      const matchedCat =
+        backendCategories.find(
+          (c) => mapCategoryToUi(c.name) === newCategory,
+        ) ?? backendCategories[0];
+
+      if (!matchedCat) {
+        setNewFormError(
+          "No categories exist on the backend yet. Add one from the Admin Console first.",
+        );
+        return;
+      }
+
+      setIsCreatingProduct(true);
+      try {
+        const baseUnit = inferBaseUnit(trimmedName);
+        const createdProd = await createCatalogueProduct({
+          category_id: matchedCat.id,
+          name: trimmedName,
+          brand: trimmedBrand,
+          base_unit: baseUnit,
+          variant_name: baseUnit,
+        });
+
+        const variantId = createdProd.default_variant?.id;
+        if (variantId) {
+          await addShopProductListing(activeShopId, {
+            variant_id: variantId,
+            is_public: newVisible,
+          });
+          const inv = await upsertInventory({
+            shop_id: activeShopId,
+            variant_id: variantId,
+            stock_quantity: 10,
+            selling_price: Math.round(selling),
+            purchase_price: Math.max(0, Math.round(cost)),
+            minimum_stock: 5,
+            is_public: newVisible,
+            price_is_public: true,
+            stock_status_is_public: true,
+          });
+          rawInventoryRef.current.set(inv.id, inv);
+          createdId = inv.id;
+          createdSku =
+            createdProd.default_variant?.sku ??
+            variantId.slice(0, 8).toUpperCase();
+        }
+
+        backendProductsRef.current.set(createdProd.id, createdProd);
+        setSharedCatalogue((prev) => [
+          {
+            id: createdProd.id,
+            name: trimmedName,
+            brand: trimmedBrand,
+            category: newCategory,
+            mrp: Math.max(Math.round(selling), Math.round(mrp)),
+            localAvgPrice: Math.round(selling),
+            estimatedCost: Math.max(0, Math.round(cost)),
+            localSearches: 0,
+          },
+          ...prev,
+        ]);
+        setAddedCatalogueIds((prev) => [...prev, createdProd.id]);
+      } catch (err) {
+        setNewFormError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not create product right now.",
+        );
+        return;
+      } finally {
+        setIsCreatingProduct(false);
+      }
+    }
+
     const created: StoreProductItem = {
-      id: `prod-${Date.now()}`,
-      sku: `BR-NEW-${products.length + 1}`,
+      id: createdId,
+      sku: createdSku,
       name: trimmedName,
       brand: trimmedBrand,
       category: newCategory,
@@ -342,7 +645,6 @@ export default function ProductsPricingClient() {
     setCurrentPage(1);
     setAddModalOpen(false);
 
-    // Reset form
     setNewName("");
     setNewBrand("");
     setNewSellingPrice("");
@@ -354,14 +656,14 @@ export default function ProductsPricingClient() {
 
   const filteredCatalogueItems = useMemo(() => {
     const q = catalogueSearch.trim().toLowerCase();
-    if (!q) return INITIAL_SHARED_CATALOGUE;
-    return INITIAL_SHARED_CATALOGUE.filter(
+    if (!q) return sharedCatalogue;
+    return sharedCatalogue.filter(
       (item) =>
         item.name.toLowerCase().includes(q) ||
         item.brand.toLowerCase().includes(q) ||
         item.category.toLowerCase().includes(q),
     );
-  }, [catalogueSearch]);
+  }, [catalogueSearch, sharedCatalogue]);
 
   return (
     <div className="mx-auto max-w-[1280px] space-y-5">
@@ -686,7 +988,10 @@ export default function ProductsPricingClient() {
                 </p>
               </div>
 
-              <form onSubmit={handleSaveEditorChanges} className="mt-4 space-y-4">
+              <form
+                onSubmit={handleSaveEditorChanges}
+                className="mt-4 space-y-4"
+              >
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label
@@ -789,9 +1094,10 @@ export default function ProductsPricingClient() {
 
                 <button
                   type="submit"
-                  className="flex h-[44px] w-full items-center justify-center gap-2 rounded-[10px] bg-[#067134] text-[14px] font-semibold text-white transition hover:bg-[#055c2a]"
+                  disabled={isSavingPrice}
+                  className="flex h-[44px] w-full items-center justify-center gap-2 rounded-[10px] bg-[#067134] text-[14px] font-semibold text-white transition hover:bg-[#055c2a] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  Save Price Changes
+                  {isSavingPrice ? "Saving..." : "Save Price Changes"}
                   <ArrowRight size={15} strokeWidth={2.3} />
                 </button>
               </form>
@@ -819,8 +1125,9 @@ export default function ProductsPricingClient() {
             </div>
 
             <div className="mt-4 divide-y divide-[#edf1ee]">
-              {INITIAL_SHARED_CATALOGUE.slice(0, 2).map((catItem) => {
+              {sharedCatalogue.slice(0, 2).map((catItem) => {
                 const isAdded = addedCatalogueIds.includes(catItem.id);
+                const isAdding = addingCatalogueId === catItem.id;
                 return (
                   <div
                     key={catItem.id}
@@ -837,9 +1144,9 @@ export default function ProductsPricingClient() {
 
                     <button
                       type="button"
-                      disabled={isAdded}
+                      disabled={isAdded || isAdding}
                       onClick={() => handleAddFromSharedCatalogue(catItem)}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-3 py-1.5 text-[12px] font-semibold transition ${
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-3 py-1.5 text-[12px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
                         isAdded
                           ? "border-[#cce7d4] bg-[#e9f6ec] text-[#067134]"
                           : "border-[#d6e0d9] bg-white text-[#1c2620] hover:border-[#067134] hover:text-[#067134]"
@@ -850,6 +1157,8 @@ export default function ProductsPricingClient() {
                           <Check size={13} />
                           Added
                         </>
+                      ) : isAdding ? (
+                        "Adding..."
                       ) : (
                         <>
                           <Plus size={13} />
@@ -1029,9 +1338,10 @@ export default function ProductsPricingClient() {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white hover:bg-[#055c2a]"
+                  disabled={isCreatingProduct}
+                  className="rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white transition hover:bg-[#055c2a] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  Add Product
+                  {isCreatingProduct ? "Adding..." : "Add Product"}
                 </button>
               </div>
             </form>
@@ -1076,11 +1386,13 @@ export default function ProductsPricingClient() {
             <div className="mt-4 max-h-[320px] divide-y divide-[#edf1ee] overflow-y-auto">
               {filteredCatalogueItems.length === 0 ? (
                 <p className="py-8 text-center text-[13.5px] text-[#5c6860]">
-                  No shared catalogue items match &ldquo;{catalogueSearch}&rdquo;.
+                  No shared catalogue items match &ldquo;{catalogueSearch}
+                  &rdquo;.
                 </p>
               ) : (
                 filteredCatalogueItems.map((catItem) => {
                   const isAdded = addedCatalogueIds.includes(catItem.id);
+                  const isAdding = addingCatalogueId === catItem.id;
                   return (
                     <div
                       key={catItem.id}
@@ -1099,9 +1411,9 @@ export default function ProductsPricingClient() {
 
                       <button
                         type="button"
-                        disabled={isAdded}
+                        disabled={isAdded || isAdding}
                         onClick={() => handleAddFromSharedCatalogue(catItem)}
-                        className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-3 py-1.5 text-[12.5px] font-semibold transition ${
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-3 py-1.5 text-[12.5px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 ${
                           isAdded
                             ? "border-[#cce7d4] bg-[#e9f6ec] text-[#067134]"
                             : "border-[#067134] bg-[#067134] text-white hover:bg-[#055c2a]"
@@ -1112,6 +1424,8 @@ export default function ProductsPricingClient() {
                             <Check size={13} />
                             Added
                           </>
+                        ) : isAdding ? (
+                          "Adding..."
                         ) : (
                           <>
                             <Plus size={13} />

@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -34,6 +35,7 @@ import {
   DEMO_SHOP,
 } from "@/features/shops/dashboardMockData";
 import type { DateRangeOption } from "@/features/shops/dashboardTypes";
+import { getMyShops, type MyShopResponse } from "@/lib/api/shops";
 import {
   clearAuthSession,
   getAuthSession,
@@ -53,6 +55,11 @@ interface ShopkeeperWorkspaceContextValue {
   setListedProductsCount: React.Dispatch<React.SetStateAction<number>>;
   pendingInquiriesCount: number;
   setPendingInquiriesCount: React.Dispatch<React.SetStateAction<number>>;
+  shops: MyShopResponse[];
+  activeShop: MyShopResponse | null;
+  setActiveShopId: (shopId: string) => void;
+  shopsLoaded: boolean;
+  refreshShops: () => Promise<void>;
 }
 
 const ShopkeeperWorkspaceContext =
@@ -96,6 +103,36 @@ export default function ShopkeeperShell({ children }: { children: ReactNode }) {
   const [listedProductsCount, setListedProductsCount] = useState(42);
   const [pendingInquiriesCount, setPendingInquiriesCount] = useState(4);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [shops, setShops] = useState<MyShopResponse[]>([]);
+  const [activeShopId, setActiveShopId] = useState<string | null>(null);
+  const [shopsLoaded, setShopsLoaded] = useState(false);
+
+  const refreshShops = useCallback(async () => {
+    try {
+      const list = await getMyShops();
+      setShops(list);
+      setActiveShopId((prev) =>
+        prev && list.some((s) => s.id === prev) ? prev : (list[0]?.id ?? null),
+      );
+    } catch {
+      // Backend unreachable hone par preview fallback active rahega
+    } finally {
+      setShopsLoaded(true);
+    }
+  }, []);
+
+  const accessToken = session?.accessToken;
+  const accountType = session?.accountType;
+
+  useEffect(() => {
+    if (!accessToken || accountType === "customer") return;
+    void refreshShops();
+  }, [accessToken, accountType, refreshShops]);
+
+  const activeShop = useMemo(
+    () => shops.find((s) => s.id === activeShopId) ?? shops[0] ?? null,
+    [shops, activeShopId],
+  );
 
   useEffect(() => {
     const syncAuth = () => {
@@ -131,6 +168,12 @@ export default function ShopkeeperShell({ children }: { children: ReactNode }) {
     if (!prefix) return DEMO_SHOP.ownerName;
     return prefix.replace(/\b\w/g, (ch) => ch.toUpperCase());
   }, [session?.email]);
+
+  const shopDisplayName = activeShop?.name ?? DEMO_SHOP.name;
+  const shopDisplayLocality = activeShop
+    ? `${activeShop.address_line}, ${activeShop.city}`
+    : DEMO_SHOP.locality;
+  const storefrontHref = `/shops/${activeShop?.id ?? DEMO_SHOP.id}`;
 
   const pageTitle = PAGE_TITLES[pathname] ?? "Dashboard / Store Overview";
 
@@ -195,6 +238,11 @@ export default function ShopkeeperShell({ children }: { children: ReactNode }) {
       setListedProductsCount,
       pendingInquiriesCount,
       setPendingInquiriesCount,
+      shops,
+      activeShop,
+      setActiveShopId,
+      shopsLoaded,
+      refreshShops,
     }),
     [
       session,
@@ -203,6 +251,10 @@ export default function ShopkeeperShell({ children }: { children: ReactNode }) {
       dateRange,
       listedProductsCount,
       pendingInquiriesCount,
+      shops,
+      activeShop,
+      shopsLoaded,
+      refreshShops,
     ],
   );
 
@@ -240,10 +292,10 @@ export default function ShopkeeperShell({ children }: { children: ReactNode }) {
       <div className="px-4 pt-4">
         <div className="rounded-[14px] border border-[#e6ede8] bg-[#fafcfa] p-3.5">
           <p className="text-[14px] font-bold text-[#0d1410]">
-            {DEMO_SHOP.name}
+            {shopDisplayName}
           </p>
           <p className="mt-0.5 text-[12px] text-[#5c6860]">
-            {DEMO_SHOP.locality}
+            {shopDisplayLocality}
           </p>
 
           <div className="mt-2 flex items-center gap-1.5 text-[11.5px] font-semibold text-[#067134]">
@@ -259,7 +311,7 @@ export default function ShopkeeperShell({ children }: { children: ReactNode }) {
 
           <div className="mt-3 border-t border-[#e8eeea] pt-2.5">
             <Link
-              href={`/shops/${DEMO_SHOP.id}`}
+              href={storefrontHref}
               className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#334038] transition hover:text-[#067134]"
             >
               View public storefront
@@ -466,7 +518,7 @@ export default function ShopkeeperShell({ children }: { children: ReactNode }) {
 
                   {notificationsOpen && (
                     <div className="absolute right-0 top-11 z-40 w-72 rounded-xl border border-[#e3eae5] bg-white p-3.5 shadow-xl">
-                      <div className="flex items-center justify-between pb-2 border-b border-[#edf1ee]">
+                      <div className="flex items-center justify-between border-b border-[#edf1ee] pb-2">
                         <span className="text-[13px] font-bold text-[#0d1410]">
                           Store Alerts
                         </span>
@@ -504,7 +556,7 @@ export default function ShopkeeperShell({ children }: { children: ReactNode }) {
                       {displayName}
                     </p>
                     <p className="text-[11px] text-[#66736b]">
-                      {DEMO_SHOP.name}
+                      {shopDisplayName}
                     </p>
                   </div>
                 </div>
@@ -513,7 +565,23 @@ export default function ShopkeeperShell({ children }: { children: ReactNode }) {
           </header>
 
           {/* Main Workspace Page */}
-          <main className="flex-1 p-4 sm:p-6 lg:p-7">{children}</main>
+          <main className="flex-1 p-4 sm:p-6 lg:p-7">
+            {shopsLoaded && !activeShop && (
+              <div className="mx-auto mb-5 flex max-w-[1280px] flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#f2dca6] bg-[#fff9eb] px-4 py-2.5 text-[13px] text-[#7a4e0c]">
+                <span>
+                  No shop is linked to your account yet. Showing sample preview
+                  data for now.
+                </span>
+                <Link
+                  href="/shopkeeper/settings"
+                  className="font-semibold text-[#067134] hover:underline"
+                >
+                  Open Shop Settings
+                </Link>
+              </div>
+            )}
+            {children}
+          </main>
         </div>
       </div>
     </ShopkeeperWorkspaceContext.Provider>

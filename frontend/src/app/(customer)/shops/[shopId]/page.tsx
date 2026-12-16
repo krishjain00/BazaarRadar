@@ -4,16 +4,89 @@ import { ArrowLeft } from "lucide-react";
 
 import ShopStorefrontClient from "@/features/shops/ShopStorefrontClient";
 import { getShopStorefrontById } from "@/features/shops/storefrontData";
+import type { ShopStorefrontView } from "@/features/shops/storefrontTypes";
+import { getNearbyOffers } from "@/lib/api/discovery";
+import { DEFAULT_LOCATION, isUuid } from "@/lib/api/location";
+import { getNearbyShops } from "@/lib/api/shops";
 
 type ShopPageProps = {
   params: Promise<{ shopId: string }>;
 };
 
+async function resolveShopStorefront(
+  shopId: string,
+): Promise<ShopStorefrontView | null> {
+  const mockMatch = getShopStorefrontById(shopId);
+  if (mockMatch) return mockMatch;
+
+  if (!isUuid(shopId)) return null;
+
+  try {
+    const [nearbyShops, nearbyOffers] = await Promise.all([
+      getNearbyShops({
+        lat: DEFAULT_LOCATION.lat,
+        lng: DEFAULT_LOCATION.lng,
+        radius_km: 25,
+      }),
+      getNearbyOffers({
+        lat: DEFAULT_LOCATION.lat,
+        lng: DEFAULT_LOCATION.lng,
+        radius_km: 25,
+      }).catch(() => []),
+    ]);
+
+    const shop = nearbyShops.find((s) => s.id === shopId);
+    if (!shop) return null;
+
+    const shopOffers = nearbyOffers.filter((o) => o.shop_id === shopId);
+    const products = shopOffers.map((o) => {
+      const price = Math.round(Number(o.selling_price ?? 0));
+      return {
+        productId: o.product_id,
+        name: o.product_name,
+        brand: o.brand ?? "Local Brand",
+        packSize: o.variant_name ?? o.base_unit ?? "1 unit",
+        chipCategory: "Groceries" as const,
+        sidebarCategory: "Staples & Grains",
+        price,
+        mrp: Math.ceil((price * 1.08) / 5) * 5,
+        availability: o.in_stock ? ("in_stock" as const) : ("low_stock" as const),
+        isBestLocalPrice: true,
+        packAccent: "#067134",
+        packLabel: o.product_name,
+      };
+    });
+
+    return {
+      id: shop.id,
+      name: shop.name,
+      category: "Local Store",
+      description:
+        shop.description ??
+        `Trusted local store serving ${shop.city}, ${shop.state}.`,
+      area: `${shop.city}, ${shop.state}`,
+      areaShort: shop.city,
+      address: `${shop.address_line}, ${shop.city}`,
+      distanceKm: Number((shop.distance_meters / 1000).toFixed(1)),
+      isOpen: shop.status === "ACTIVE" || shop.status === "APPROVED",
+      timings: "8:00 AM – 9:30 PM",
+      phone: shop.phone,
+      whatsappDigits: (shop.whatsapp_number ?? shop.phone).replace(/\D/g, ""),
+      listedCount: products.length,
+      updatedLabel: "Prices updated today",
+      featuredCategories: ["Groceries", "Dairy", "Household"],
+      products,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function generateMetadata({
   params,
 }: ShopPageProps): Promise<Metadata> {
   const { shopId } = await params;
-  const shop = getShopStorefrontById(shopId);
+  const shop = await resolveShopStorefront(shopId);
 
   if (!shop) {
     return {
@@ -29,7 +102,7 @@ export async function generateMetadata({
 
 export default async function ShopStorefrontPage({ params }: ShopPageProps) {
   const { shopId } = await params;
-  const shop = getShopStorefrontById(shopId);
+  const shop = await resolveShopStorefront(shopId);
 
   if (!shop) {
     return (

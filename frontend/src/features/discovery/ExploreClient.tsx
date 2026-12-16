@@ -1,5 +1,5 @@
 "use client";
-
+import { useLiveDiscovery } from "./useLiveDiscovery";
 import { useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -64,6 +64,21 @@ export default function ExploreClient() {
   const [currentPage, setCurrentPage] = useState(1);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
+  const { liveProducts, liveShops } = useLiveDiscovery({
+    selectedArea,
+    appliedQuery,
+  });
+
+  const allProducts = useMemo(
+    () => [...liveProducts, ...MOCK_PRODUCTS],
+    [liveProducts],
+  );
+
+  const allShops = useMemo(
+    () => [...liveShops, ...MOCK_SHOPS],
+    [liveShops],
+  );
+
   const shortAreaLabel =
     selectedArea === "All areas"
       ? "Jaipur"
@@ -124,7 +139,7 @@ export default function ExploreClient() {
   const filteredProducts = useMemo(() => {
     const q = appliedQuery.toLowerCase();
 
-    const list = MOCK_PRODUCTS.filter((product) => {
+    const list = allProducts.filter((product) => {
       if (
         selectedArea !== "All areas" &&
         product.area.toLowerCase() !== selectedArea.toLowerCase()
@@ -175,6 +190,7 @@ export default function ExploreClient() {
       return b.shopCount - a.shopCount;
     });
   }, [
+    allProducts,
     appliedQuery,
     selectedArea,
     activeChip,
@@ -190,7 +206,7 @@ export default function ExploreClient() {
   const filteredShops = useMemo(() => {
     const q = appliedQuery.toLowerCase();
 
-    return MOCK_SHOPS.filter((shop) => {
+    return allShops.filter((shop) => {
       if (
         selectedArea !== "All areas" &&
         shop.area.toLowerCase() !== selectedArea.toLowerCase()
@@ -218,7 +234,7 @@ export default function ExploreClient() {
 
       return true;
     }).sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [appliedQuery, selectedArea, activeChip, distanceFilter]);
+  }, [allShops,appliedQuery, selectedArea, activeChip, distanceFilter]);
 
   const activeItemsCount =
     viewMode === "products" ? filteredProducts.length : filteredShops.length;
