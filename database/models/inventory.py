@@ -5,7 +5,6 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
-    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -29,15 +28,6 @@ class Inventory(Base):
             "shop_id",
             "variant_id",
             name="uq_inventory_shop_variant",
-        ),
-        ForeignKeyConstraint(
-            ["shop_id", "variant_id"],
-            [
-                "shop_product_listings.shop_id",
-                "shop_product_listings.variant_id",
-            ],
-            ondelete="CASCADE",
-            name="fk_inventory_shop_listing",
         ),
         CheckConstraint(
             "stock_quantity >= 0",
@@ -63,6 +53,7 @@ class Inventory(Base):
             "lead_time_days >= 0",
             name="ck_inventory_lead_time_nonnegative",
         ),
+        Index("idx_inventory_shop", "shop_id"),
         Index("idx_inventory_variant", "variant_id"),
     )
 
@@ -75,11 +66,13 @@ class Inventory(Base):
 
     shop_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
+        ForeignKey("shops.id", ondelete="CASCADE"),
         nullable=False,
     )
 
     variant_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
+        ForeignKey("product_variants.id", ondelete="CASCADE"),
         nullable=False,
     )
 
@@ -201,7 +194,7 @@ class InventoryEvent(Base):
 
     inventory_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("inventory.id"),
+        ForeignKey("inventory.id", ondelete="CASCADE"),
         nullable=False,
     )
 

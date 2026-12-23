@@ -2,74 +2,150 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
-import ProductDetailClient from "@/features/products/ProductDetailClient";
+import ProductDetailClient, {
+  type LiveProductMeta,
+} from "@/features/products/ProductDetailClient";
 import { getProductDetailById } from "@/features/products/productDetailData";
 import type { ProductDetailView } from "@/features/products/productDetailTypes";
-import { getNearbyOffers } from "@/lib/api/discovery";
+import { fetchProductDetail, resolveMediaUrl } from "@/lib/api/catalogue";
 import { DEFAULT_LOCATION, isUuid } from "@/lib/api/location";
+import { getNearbyShops } from "@/lib/api/shops";
 
 type ProductPageProps = {
   params: Promise<{ productId: string }>;
 };
 
+interface ResolvedProductPage {
+  product: ProductDetailView;
+  liveProductMeta?: LiveProductMeta;
+}
+
+function toNum(v: number | string | null | undefined): number {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
 async function resolveProductDetail(
   productId: string,
-): Promise<ProductDetailView | null> {
+): Promise<ResolvedProductPage | null> {
   const mockMatch = getProductDetailById(productId);
-  if (mockMatch) return mockMatch;
+  if (mockMatch) return { product: mockMatch };
 
   if (!isUuid(productId)) return null;
 
   try {
-    const allOffers = await getNearbyOffers({
-      lat: DEFAULT_LOCATION.lat,
-      lng: DEFAULT_LOCATION.lng,
-      radius_km: 25,
-    });
+    const [prod, nearbyShops] = await Promise.all([
+      fetchProductDetail(productId),
+      getNearbyShops({
+        lat: DEFAULT_LOCATION.lat,
+        lng: DEFAULT_LOCATION.lng,
+        radius_km: 25,
+      }).catch(() => []),
+    ]);
 
-    const matching = allOffers.filter((o) => o.product_id === productId);
-    if (matching.length === 0) return null;
+    const shop = nearbyShops.find((s) => s.id === prod.shop_id);
+    const activeVariants = prod.variants.filter((v) => v.is_active);
+    const variantsForDisplay =
+      activeVariants.length > 0 ? activeVariants : prod.variants;
 
-    const first = matching[0];
-    const offers = matching.map((o) => {
-      const price = Math.round(Number(o.selling_price ?? 0));
+    const mappedVariants = variantsForDisplay.map((v) => {
+      const stock = Math.max(0, Math.floor(toNum(v.stock_quantity)));
       return {
-        shopId: o.shop_id,
-        variantId: o.variant_id,
-        shopName: o.shop_name,
-        addressShort: o.city,
-        distanceKm: Number((o.distance_meters / 1000).toFixed(1)),
-        closingTimeLabel: "Open till 9:30 PM",
-        isOpen: true,
-        price,
-        mrp: Math.ceil((price * 1.08) / 5) * 5,
-        availability: o.in_stock ? ("in_stock" as const) : ("low_stock" as const),
-        phone: o.phone,
-        updatedLabel: "Updated today",
+        id: v.id,
+        label: v.variant_label,
+        attributes: v.attributes ?? {},
+        price: Math.round(toNum(v.price)),
+        mrp: v.mrp != null ? Math.round(toNum(v.mrp)) : null,
+        stockQuantity: stock,
+        inStock: stock > 0,
+        sku: v.sku,
       };
     });
 
-    const validPrices = offers.map((o) => o.price).filter((p) => p > 0);
-    const minPrice = validPrices.length > 0 ? Math.min(...validPrices) : 0;
-    const maxPrice = validPrices.length > 0 ? Math.max(...validPrices) : 0;
+    const mappedImages = prod.images
+      .map((img) => ({
+        id: img.id,
+        url: resolveMediaUrl(img.image_url) ?? "",
+        variantId: img.variant_id,
+        isPrimary: img.is_primary,
+      }))
+      .filter((img) => Boolean(img.url));
+
+    const minPrice = Math.round(
+      toNum(prod.min_price ?? mappedVariants[0]?.price ?? 0),
+    );
+    const maxPrice = Math.round(toNum(prod.max_price ?? minPrice));
+    const mrp = Math.max(
+      maxPrice,
+      ...mappedVariants.map((v) => v.mrp ?? v.price),
+    );
+
+    const shopName = shop?.name ?? "Local Shop";
+    const shopCity = shop?.city ?? "Jaipur";
+    const shopState = shop?.state ?? "Rajasthan";
+    const shopAddress = shop
+      ? `${shop.address_line}, ${shop.city}`
+      : `${shopCity}, ${shopState}`;
+    const distanceKm = shop
+      ? Number((shop.distance_meters / 1000).toFixed(1))
+      : 0;
+    const isOpen = shop
+      ? shop.status === "ACTIVE" || shop.status === "APPROVED"
+      : true;
+    const shopPhone = shop?.phone ?? "";
+
+    const primaryOffer = {
+      shopId: prod.shop_id,
+      variantId: mappedVariants[0]?.id,
+      shopName,
+      addressShort: shopCity,
+      distanceKm,
+      closingTimeLabel: "Open till 9:30 PM",
+      isOpen,
+      price: minPrice,
+      mrp,
+      availability:
+        toNum(prod.total_stock) > 0
+          ? ("in_stock" as const)
+          : ("low_stock" as const),
+      phone: shopPhone,
+      updatedLabel: "Live inventory",
+    };
+
+    const liveProductMeta: LiveProductMeta = {
+      shopId: prod.shop_id,
+      shopName,
+      shopAddress,
+      shopCity,
+      shopPhone,
+      distanceKm,
+      isOpen,
+      categoryName: prod.category_name,
+      images: mappedImages,
+      variants: mappedVariants,
+    };
 
     return {
-      id: first.product_id,
-      name: first.product_name,
-      brand: first.brand ?? "Local Brand",
-      description: `${first.brand ?? "Local"} ${first.product_name}`,
-      packSize: first.variant_name ?? first.base_unit ?? "1 unit",
-      chipCategory: "Groceries",
-      sidebarCategory: "Staples & Grains",
-      area: `${first.city}, Rajasthan`,
-      mrp: Math.ceil((maxPrice * 1.08) / 5) * 5,
-      minPrice,
-      maxPrice,
-      packAccent: "#067134",
-      packLabel: first.product_name,
-      updatedLabel: "Updated today",
-      offers,
-      similarProducts: [],
+      product: {
+        id: prod.id,
+        name: prod.name,
+        brand: prod.brand ?? shopName,
+        description: prod.description ?? `${prod.name} available at ${shopName}.`,
+        packSize: mappedVariants[0]?.label ?? "Standard",
+        chipCategory: "Groceries",
+        sidebarCategory: prod.category_name ?? "General",
+        area: `${shopCity}, ${shopState}`,
+        mrp,
+        minPrice,
+        maxPrice,
+        packAccent: "#067134",
+        packLabel: prod.name,
+        imageUrl: mappedImages[0]?.url,
+        updatedLabel: "Live inventory",
+        offers: [primaryOffer],
+        similarProducts: [],
+      },
+      liveProductMeta,
     };
   } catch {
     return null;
@@ -80,25 +156,29 @@ export async function generateMetadata({
   params,
 }: ProductPageProps): Promise<Metadata> {
   const { productId } = await params;
-  const product = await resolveProductDetail(productId);
+  const resolved = await resolveProductDetail(productId);
 
-  if (!product) {
+  if (!resolved) {
     return {
       title: "Product Not Found | BazaarRadar",
     };
   }
 
+  const { product, liveProductMeta } = resolved;
+
   return {
-    title: `${product.name} — Compare Nearby Prices | BazaarRadar`,
-    description: `Compare ${product.name} prices (₹${product.minPrice} – ₹${product.maxPrice}) across ${product.offers.length} nearby shops in ${product.area}.`,
+    title: liveProductMeta
+      ? `${product.name} at ${liveProductMeta.shopName} | BazaarRadar`
+      : `${product.name} — Compare Nearby Prices | BazaarRadar`,
+    description: `Check live prices (₹${product.minPrice}${product.maxPrice > product.minPrice ? ` – ₹${product.maxPrice}` : ""}) and available variants for ${product.name} in ${product.area}.`,
   };
 }
 
 export default async function ProductDetailPage({ params }: ProductPageProps) {
   const { productId } = await params;
-  const product = await resolveProductDetail(productId);
+  const resolved = await resolveProductDetail(productId);
 
-  if (!product) {
+  if (!resolved) {
     return (
       <main className="mx-auto max-w-[1140px] px-5 py-20 text-center sm:px-8">
         <h1 className="text-[26px] font-extrabold text-[#0c130f]">
@@ -118,5 +198,10 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
     );
   }
 
-  return <ProductDetailClient product={product} />;
+  return (
+    <ProductDetailClient
+      product={resolved.product}
+      liveProductMeta={resolved.liveProductMeta}
+    />
+  );
 }

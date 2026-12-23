@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   Check,
   Clock,
+  MapPin,
   MessageSquare,
   Phone,
   Send,
@@ -15,6 +16,9 @@ import {
   ZoomIn,
 } from "lucide-react";
 
+import { ApiError } from "@/lib/api/client";
+import { createEnquiry } from "@/lib/api/enquiries";
+import { isUuid } from "@/lib/api/location";
 import { getAuthSession } from "@/lib/auth/session";
 import type {
   OfferSortMode,
@@ -22,9 +26,36 @@ import type {
   ShopProductOffer,
 } from "./productDetailTypes";
 
-import { ApiError } from "@/lib/api/client";
-import { createEnquiry } from "@/lib/api/enquiries";
-import { isUuid } from "@/lib/api/location";
+export interface LiveProductImage {
+  id: string;
+  url: string;
+  variantId: string | null;
+  isPrimary: boolean;
+}
+
+export interface LiveProductVariant {
+  id: string;
+  label: string;
+  attributes: Record<string, string | number | boolean>;
+  price: number;
+  mrp: number | null;
+  stockQuantity: number;
+  inStock: boolean;
+  sku: string | null;
+}
+
+export interface LiveProductMeta {
+  shopId: string;
+  shopName: string;
+  shopAddress: string;
+  shopCity: string;
+  shopPhone: string;
+  distanceKm: number;
+  isOpen: boolean;
+  categoryName: string | null;
+  images: LiveProductImage[];
+  variants: LiveProductVariant[];
+}
 
 function toCategorySlug(label: string): string {
   return label
@@ -58,8 +89,8 @@ function ProductPackArt({
         alt={name}
         className={
           compact
-            ? "h-14 w-14 object-contain"
-            : "h-56 w-56 object-contain sm:h-64 sm:w-64"
+            ? "h-14 w-14 rounded-md object-cover"
+            : "h-full w-full rounded-[14px] object-contain"
         }
       />
     );
@@ -121,15 +152,31 @@ function ProductPackArt({
 
 export default function ProductDetailClient({
   product,
+  liveProductMeta,
 }: {
   product: ProductDetailView;
+  liveProductMeta?: LiveProductMeta;
 }) {
+  const isLiveProduct = Boolean(liveProductMeta);
+
+  // Live variant & gallery state
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(
+    liveProductMeta?.variants[0]?.id ?? null,
+  );
+  const [activeImageUrl, setActiveImageUrl] = useState<string | undefined>(
+    liveProductMeta?.images[0]?.url ?? product.imageUrl,
+  );
+
+  // Legacy compare state
   const [sortMode, setSortMode] = useState<OfferSortMode>("lowest_price");
   const [inStockOnly, setInStockOnly] = useState(false);
 
   // Modals & Enquiry state
   const [zoomOpen, setZoomOpen] = useState(false);
   const [enquiryOffer, setEnquiryOffer] = useState<ShopProductOffer | null>(
+    null,
+  );
+  const [enquiryVariantLabel, setEnquiryVariantLabel] = useState<string | null>(
     null,
   );
   const [sentShopIds, setSentShopIds] = useState<string[]>([]);
@@ -151,6 +198,26 @@ export default function ProductDetailClient({
     }
   }, []);
 
+  const selectedVariant = useMemo(() => {
+    if (!liveProductMeta) return null;
+    return (
+      liveProductMeta.variants.find((v) => v.id === selectedVariantId) ??
+      liveProductMeta.variants[0] ??
+      null
+    );
+  }, [liveProductMeta, selectedVariantId]);
+
+  const handleSelectVariant = (variant: LiveProductVariant) => {
+    setSelectedVariantId(variant.id);
+    // Switch photo automatically if a variant-specific image exists
+    const variantPhoto = liveProductMeta?.images.find(
+      (img) => img.variantId === variant.id,
+    );
+    if (variantPhoto) {
+      setActiveImageUrl(variantPhoto.url);
+    }
+  };
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
@@ -167,7 +234,14 @@ export default function ProductDetailClient({
     [product.offers],
   );
 
-  const maxSavings = Math.max(0, product.mrp - product.minPrice);
+  // Price & savings calculation (variant-aware for live products)
+  const displayPrice = selectedVariant
+    ? selectedVariant.price
+    : product.minPrice;
+  const displayMrp = selectedVariant
+    ? (selectedVariant.mrp ?? selectedVariant.price)
+    : product.mrp;
+  const maxSavings = Math.max(0, displayMrp - displayPrice);
 
   const visibleOffers = useMemo(() => {
     const list = inStockOnly
@@ -180,11 +254,27 @@ export default function ProductDetailClient({
     });
   }, [product.offers, sortMode, inStockOnly]);
 
-  const openEnquiryModal = (offer: ShopProductOffer) => {
-    setEnquiryOffer(offer);
+  const openEnquiryModal = (
+    offer: ShopProductOffer,
+    variantOverride?: LiveProductVariant | null,
+  ) => {
+    const v = variantOverride ?? selectedVariant;
+    const effectiveVariantId = v?.id ?? offer.variantId ?? null;
+    const effectivePrice = v?.price ?? offer.price;
+    const labelSuffix =
+      v && v.label && v.label !== "Standard" ? ` (${v.label})` : "";
+
+    setEnquiryOffer({
+      ...offer,
+      variantId: effectiveVariantId ?? undefined,
+      price: effectivePrice,
+    });
+    setEnquiryVariantLabel(
+      v && v.label && v.label !== "Standard" ? v.label : null,
+    );
     setEnquiryError(null);
     setEnquiryMessage(
-      `Hi ${offer.shopName}, is ${product.name} available today at ₹${offer.price}?`,
+      `Hi ${offer.shopName}, is ${product.name}${labelSuffix} available today at ₹${effectivePrice}?`,
     );
   };
 
@@ -192,7 +282,11 @@ export default function ProductDetailClient({
     e.preventDefault();
     if (!enquiryOffer) return;
 
-    if (!customerName.trim() || !customerPhone.trim() || !enquiryMessage.trim()) {
+    if (
+      !customerName.trim() ||
+      !customerPhone.trim() ||
+      !enquiryMessage.trim()
+    ) {
       setEnquiryError("Please enter your name, phone number, and message.");
       return;
     }
@@ -235,6 +329,37 @@ export default function ProductDetailClient({
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
+  const liveVariants = liveProductMeta?.variants ?? [];
+  const hasMultipleVariants =
+    liveVariants.length > 1 ||
+    (liveVariants.length === 1 && liveVariants[0].label !== "Standard");
+
+  const stockBadgeInfo = useMemo(() => {
+    if (selectedVariant) {
+      if (selectedVariant.stockQuantity <= 0) {
+        return {
+          text: "Out of stock",
+          cls: "bg-[#fde8e8] text-[#b42318]",
+        };
+      }
+      if (selectedVariant.stockQuantity <= 5) {
+        return {
+          text: `Only ${selectedVariant.stockQuantity} left`,
+          cls: "bg-[#fef3d6] text-[#9a6310]",
+        };
+      }
+      return {
+        text: `In stock (${selectedVariant.stockQuantity} available)`,
+        cls: "bg-[#dff4e5] text-[#067134]",
+      };
+    }
+
+    return {
+      text: `In stock at ${inStockShopCount} shops`,
+      cls: "bg-[#dff4e5] text-[#067134]",
+    };
+  }, [selectedVariant, inStockShopCount]);
+
   return (
     <main className="bg-[#f8fbf9] pb-16 text-[#101813]">
       {/* Toast Notification */}
@@ -249,11 +374,15 @@ export default function ProductDetailClient({
       <section className="border-b border-[#e4efe7] bg-[#eff8f1]">
         <div className="mx-auto flex max-w-[1140px] flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:px-8">
           <Link
-            href="/search"
+            href={
+              liveProductMeta ? `/shops/${liveProductMeta.shopId}` : "/search"
+            }
             className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[#0d1410] transition hover:text-[#067134]"
           >
             <ArrowLeft size={15} strokeWidth={2.2} />
-            Back to Explore
+            {liveProductMeta
+              ? `Back to ${liveProductMeta.shopName}`
+              : "Back to Explore"}
           </Link>
 
           <nav
@@ -264,14 +393,33 @@ export default function ProductDetailClient({
               Home
             </Link>
             <span>/</span>
-            <Link
-              href={`/categories/${toCategorySlug(product.chipCategory)}`}
-              className="transition hover:text-[#067134]"
-            >
-              {product.chipCategory}
-            </Link>
-            <span>/</span>
-            <span>{product.sidebarCategory}</span>
+            {liveProductMeta ? (
+              <>
+                <Link
+                  href={`/shops/${liveProductMeta.shopId}`}
+                  className="transition hover:text-[#067134]"
+                >
+                  {liveProductMeta.shopName}
+                </Link>
+                {liveProductMeta.categoryName && (
+                  <>
+                    <span>/</span>
+                    <span>{liveProductMeta.categoryName}</span>
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                <Link
+                  href={`/categories/${toCategorySlug(product.chipCategory)}`}
+                  className="transition hover:text-[#067134]"
+                >
+                  {product.chipCategory}
+                </Link>
+                <span>/</span>
+                <span>{product.sidebarCategory}</span>
+              </>
+            )}
             <span>/</span>
             <span className="font-medium text-[#1c2620]">{product.name}</span>
           </nav>
@@ -281,20 +429,22 @@ export default function ProductDetailClient({
       <div className="mx-auto max-w-[1140px] px-5 pt-7 sm:px-8">
         {/* MAIN PRODUCT HERO CARD */}
         <section className="rounded-[22px] border border-[#e3ece6] bg-white p-5 shadow-[0_6px_24px_rgba(12,62,32,0.04)] sm:p-7">
-          <div className="grid gap-7 md:grid-cols-12 md:items-center">
-            {/* Left Visual Showcase */}
-            <div className="md:col-span-5">
-              <div className="relative flex aspect-square max-h-[360px] w-full items-center justify-center rounded-[18px] bg-[#f6f1e6] p-6">
-                <span className="absolute left-4 top-4 rounded-md bg-[#dff4e5] px-3 py-1 text-[12px] font-semibold text-[#067134]">
-                  In stock at {inStockShopCount} shops
+          <div className="grid gap-7 md:grid-cols-12 md:items-start">
+            {/* Left Visual Showcase + Photo Thumbnails */}
+            <div className="space-y-3 md:col-span-5">
+              <div className="relative flex aspect-square max-h-[380px] w-full items-center justify-center overflow-hidden rounded-[18px] bg-[#f6f1e6] p-4">
+                <span
+                  className={`absolute left-4 top-4 z-10 rounded-md px-3 py-1 text-[12px] font-semibold ${stockBadgeInfo.cls}`}
+                >
+                  {stockBadgeInfo.text}
                 </span>
 
                 <ProductPackArt
                   brand={product.brand}
                   packLabel={product.packLabel}
-                  packSize={product.packSize}
+                  packSize={selectedVariant?.label ?? product.packSize}
                   packAccent={product.packAccent}
-                  imageUrl={product.imageUrl}
+                  imageUrl={activeImageUrl}
                   name={product.name}
                 />
 
@@ -302,18 +452,45 @@ export default function ProductDetailClient({
                   type="button"
                   onClick={() => setZoomOpen(true)}
                   aria-label="Preview product image"
-                  className="absolute bottom-3.5 right-3.5 flex h-9 w-9 items-center justify-center rounded-full border border-[#e2e7e4] bg-white/95 text-[#334038] shadow-xs transition hover:border-[#067134] hover:text-[#067134]"
+                  className="absolute bottom-3.5 right-3.5 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-[#e2e7e4] bg-white/95 text-[#334038] shadow-xs transition hover:border-[#067134] hover:text-[#067134]"
                 >
                   <ZoomIn size={16} />
                 </button>
               </div>
+
+              {/* Thumbnail Strip (if multiple photos uploaded) */}
+              {liveProductMeta && liveProductMeta.images.length > 1 && (
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {liveProductMeta.images.map((img) => {
+                    const isActive = activeImageUrl === img.url;
+                    return (
+                      <button
+                        key={img.id}
+                        type="button"
+                        onClick={() => setActiveImageUrl(img.url)}
+                        className={`h-16 w-16 shrink-0 overflow-hidden rounded-xl border-2 bg-[#f6f1e6] transition ${
+                          isActive
+                            ? "border-[#067134]"
+                            : "border-transparent opacity-75 hover:opacity-100"
+                        }`}
+                      >
+                        <img
+                          src={img.url}
+                          alt={product.name}
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Right Product Details */}
             <div className="md:col-span-7">
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="rounded-full bg-[#e6f5ea] px-3 py-1 text-[12px] font-semibold text-[#067134]">
-                  {product.sidebarCategory}
+                  {liveProductMeta?.categoryName ?? product.sidebarCategory}
                 </span>
                 <span className="text-[13.5px] font-semibold text-[#1c2620]">
                   {product.brand}
@@ -324,40 +501,110 @@ export default function ProductDetailClient({
                 {product.name}
               </h1>
 
-              <p className="mt-2 text-[14.5px] text-[#556259]">
-                {product.description} • {product.packSize} pack
-              </p>
+              {product.description && (
+                <p className="mt-2 text-[14.5px] leading-relaxed text-[#556259]">
+                  {product.description}
+                </p>
+              )}
+
+              {/* CLICKABLE VARIANT SELECTOR (Sizes / Colors / Packs) */}
+              {isLiveProduct && hasMultipleVariants && (
+                <div className="mt-5">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[13px] font-bold text-[#1c2620]">
+                      Choose Option / Size
+                    </span>
+                    {selectedVariant && (
+                      <span className="text-[12.5px] font-semibold text-[#067134]">
+                        Selected: {selectedVariant.label}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {liveVariants.map((variant) => {
+                      const active = selectedVariant?.id === variant.id;
+                      const outOfStock = variant.stockQuantity <= 0;
+                      return (
+                        <button
+                          key={variant.id}
+                          type="button"
+                          onClick={() => handleSelectVariant(variant)}
+                          className={`flex flex-col items-start rounded-[12px] border px-3.5 py-2 text-left transition ${
+                            active
+                              ? "border-[#067134] bg-[#eef8f1] ring-1 ring-[#067134]"
+                              : outOfStock
+                                ? "border-[#e6ece8] bg-[#f8f9f8] text-[#8d9991]"
+                                : "border-[#dce4de] bg-white hover:border-[#067134]"
+                          }`}
+                        >
+                          <span
+                            className={`text-[13px] font-bold ${
+                              active
+                                ? "text-[#067134]"
+                                : outOfStock
+                                  ? "text-[#8d9991] line-through"
+                                  : "text-[#0d1410]"
+                            }`}
+                          >
+                            {variant.label}
+                          </span>
+                          <span className="text-[11.5px] text-[#5c6860]">
+                            ₹{variant.price.toLocaleString("en-IN")}
+                            {outOfStock ? " • Out" : ""}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Soft Pale Mint Price Summary Box */}
               <div className="mt-5 rounded-[14px] border border-[#d6ecd9] bg-[#ebf7ee] p-4 sm:p-5">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <span className="text-[24px] font-extrabold tracking-[-0.02em] text-[#0c130f] sm:text-[26px]">
-                    {product.minPrice === product.maxPrice
-                      ? `₹${product.minPrice}`
-                      : `₹${product.minPrice} – ₹${product.maxPrice}`}
+                    {isLiveProduct
+                      ? `₹${displayPrice.toLocaleString("en-IN")}`
+                      : product.minPrice === product.maxPrice
+                        ? `₹${product.minPrice}`
+                        : `₹${product.minPrice} – ₹${product.maxPrice}`}
                   </span>
 
-                  {product.mrp > product.minPrice && (
+                  {displayMrp > displayPrice && (
                     <span className="text-[14px] font-medium text-[#5c6860] line-through">
-                      MRP ₹{product.mrp}
+                      MRP ₹{displayMrp.toLocaleString("en-IN")}
                     </span>
                   )}
 
                   {maxSavings > 0 && (
                     <span className="rounded-full bg-[#cfeeda] px-2.5 py-0.5 text-[12px] font-bold text-[#067134]">
-                      Save up to ₹{maxSavings}
+                      Save ₹{maxSavings.toLocaleString("en-IN")}
                     </span>
                   )}
                 </div>
 
-                {lowestOffer && (
+                {liveProductMeta ? (
                   <p className="mt-1.5 text-[13px] font-medium text-[#2c3c32]">
-                    Lowest price at{" "}
-                    <strong className="font-semibold text-[#0d1410]">
-                      {lowestOffer.shopName}
-                    </strong>{" "}
-                    ({lowestOffer.distanceKm} km) • {product.area}
+                    Sold directly by{" "}
+                    <Link
+                      href={`/shops/${liveProductMeta.shopId}`}
+                      className="font-semibold text-[#067134] hover:underline"
+                    >
+                      {liveProductMeta.shopName}
+                    </Link>{" "}
+                    ({liveProductMeta.distanceKm} km) • {liveProductMeta.shopCity}
                   </p>
+                ) : (
+                  lowestOffer && (
+                    <p className="mt-1.5 text-[13px] font-medium text-[#2c3c32]">
+                      Lowest price at{" "}
+                      <strong className="font-semibold text-[#0d1410]">
+                        {lowestOffer.shopName}
+                      </strong>{" "}
+                      ({lowestOffer.distanceKm} km) • {product.area}
+                    </p>
+                  )
                 )}
               </div>
 
@@ -365,7 +612,9 @@ export default function ProductDetailClient({
               <div className="mt-5 flex flex-wrap items-center gap-2.5">
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#e3eae5] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#334038]">
                   <Store size={14} className="text-[#4b574f]" />
-                  {product.offers.length} nearby shops
+                  {liveProductMeta
+                    ? liveProductMeta.shopName
+                    : `${product.offers.length} nearby shops`}
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#e3eae5] bg-white px-3 py-1.5 text-[12.5px] font-medium text-[#334038]">
                   <Clock size={14} className="text-[#4b574f]" />
@@ -377,189 +626,251 @@ export default function ProductDetailClient({
                 </span>
               </div>
 
-              {/* 2 Action Buttons */}
+              {/* Action Buttons */}
               <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-                <button
-                  type="button"
-                  onClick={scrollToCompare}
-                  className="inline-flex h-[46px] flex-1 items-center justify-center gap-2 rounded-[10px] bg-[#067134] px-5 text-[14px] font-semibold text-white transition hover:bg-[#055c2a]"
-                >
-                  <ArrowDown size={16} strokeWidth={2.2} />
-                  Compare {product.offers.length} Nearby Shops
-                </button>
+                {liveProductMeta && lowestOffer ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openEnquiryModal(lowestOffer, selectedVariant)
+                      }
+                      className="inline-flex h-[46px] flex-1 items-center justify-center gap-2 rounded-[10px] bg-[#067134] px-5 text-[14px] font-semibold text-white transition hover:bg-[#055c2a]"
+                    >
+                      <MessageSquare size={16} strokeWidth={2} />
+                      Enquire for{" "}
+                      {selectedVariant && selectedVariant.label !== "Standard"
+                        ? selectedVariant.label
+                        : "This Item"}
+                    </button>
 
-                {lowestOffer && (
-                  <button
-                    type="button"
-                    onClick={() => openEnquiryModal(lowestOffer)}
-                    className="inline-flex h-[46px] flex-1 items-center justify-center gap-2 rounded-[10px] border border-[#067134] bg-white px-5 text-[14px] font-semibold text-[#067134] transition hover:bg-[#f2faf4]"
-                  >
-                    <MessageSquare size={16} strokeWidth={2} />
-                    Ask Lowest-Price Shop
-                  </button>
+                    <Link
+                      href={`/shops/${liveProductMeta.shopId}`}
+                      className="inline-flex h-[46px] flex-1 items-center justify-center gap-2 rounded-[10px] border border-[#067134] bg-white px-5 text-[14px] font-semibold text-[#067134] transition hover:bg-[#f2faf4]"
+                    >
+                      <Store size={16} strokeWidth={2} />
+                      Visit Shop Storefront
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={scrollToCompare}
+                      className="inline-flex h-[46px] flex-1 items-center justify-center gap-2 rounded-[10px] bg-[#067134] px-5 text-[14px] font-semibold text-white transition hover:bg-[#055c2a]"
+                    >
+                      <ArrowDown size={16} strokeWidth={2.2} />
+                      Compare {product.offers.length} Nearby Shops
+                    </button>
+
+                    {lowestOffer && (
+                      <button
+                        type="button"
+                        onClick={() => openEnquiryModal(lowestOffer)}
+                        className="inline-flex h-[46px] flex-1 items-center justify-center gap-2 rounded-[10px] border border-[#067134] bg-white px-5 text-[14px] font-semibold text-[#067134] transition hover:bg-[#f2faf4]"
+                      >
+                        <MessageSquare size={16} strokeWidth={2} />
+                        Ask Lowest-Price Shop
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </div>
           </div>
         </section>
 
-        {/* COMPARE PRICES AT NEARBY SHOPS */}
-        <section id="compare-shops" className="mt-10 scroll-mt-24">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <h2 className="text-[20px] font-extrabold tracking-[-0.02em] text-[#0c130f] sm:text-[22px]">
-              Compare prices at nearby shops ({visibleOffers.length})
-            </h2>
-
-            {/* Sort & Stock Filter Pills */}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSortMode("lowest_price")}
-                className={`rounded-full px-4 py-1.5 text-[13px] font-semibold transition ${
-                  sortMode === "lowest_price"
-                    ? "bg-[#067134] text-white"
-                    : "border border-[#dce4de] bg-white text-[#28342d] hover:border-[#067134] hover:text-[#067134]"
-                }`}
-              >
-                Lowest price
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSortMode("nearest")}
-                className={`rounded-full px-4 py-1.5 text-[13px] font-semibold transition ${
-                  sortMode === "nearest"
-                    ? "bg-[#067134] text-white"
-                    : "border border-[#dce4de] bg-white text-[#28342d] hover:border-[#067134] hover:text-[#067134]"
-                }`}
-              >
-                Nearest first
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setInStockOnly((prev) => !prev)}
-                className={`rounded-full px-4 py-1.5 text-[13px] font-semibold transition ${
-                  inStockOnly
-                    ? "border border-[#067134] bg-[#e6f5ea] text-[#067134]"
-                    : "border border-[#dce4de] bg-white text-[#28342d] hover:border-[#067134] hover:text-[#067134]"
-                }`}
-              >
-                In stock only
-              </button>
-            </div>
-          </div>
-
-          {/* Stacked Shop Comparison Cards */}
-          <div className="mt-5 space-y-3.5">
-            {visibleOffers.length === 0 ? (
-              <div className="rounded-[18px] border border-[#e3ece6] bg-white px-6 py-10 text-center">
-                <p className="text-[15px] font-bold text-[#0d1410]">
-                  No shops match this filter right now.
+        {/* SHOP DETAILS CARD (For Live Shop-Owned Products) OR COMPARE SHOPS (For Mock) */}
+        {liveProductMeta ? (
+          <section className="mt-8 rounded-[20px] border border-[#e3ece6] bg-white p-6 shadow-[0_3px_14px_rgba(12,62,32,0.04)]">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div>
+                <p className="text-[12px] font-semibold uppercase tracking-wide text-[#067134]">
+                  Available At
                 </p>
+                <h2 className="mt-1 text-[19px] font-extrabold text-[#0c130f]">
+                  {liveProductMeta.shopName}
+                </h2>
+                <p className="mt-1 flex items-center gap-1.5 text-[13.5px] text-[#556259]">
+                  <MapPin size={14} className="shrink-0 text-[#067134]" />
+                  {liveProductMeta.shopAddress} • {liveProductMeta.distanceKm}{" "}
+                  km away
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {liveProductMeta.shopPhone && (
+                  <a
+                    href={`tel:${liveProductMeta.shopPhone.replace(/\s+/g, "")}`}
+                    className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#067134] bg-white px-4 py-2 text-[13.5px] font-semibold text-[#067134] transition hover:bg-[#f2faf4]"
+                  >
+                    <Phone size={14} />
+                    Call Shop
+                  </a>
+                )}
+                <Link
+                  href={`/shops/${liveProductMeta.shopId}`}
+                  className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#067134] px-4 py-2 text-[13.5px] font-semibold text-white transition hover:bg-[#055c2a]"
+                >
+                  Browse Full Shop Menu
+                </Link>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <section id="compare-shops" className="mt-10 scroll-mt-24">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <h2 className="text-[20px] font-extrabold tracking-[-0.02em] text-[#0c130f] sm:text-[22px]">
+                Compare prices at nearby shops ({visibleOffers.length})
+              </h2>
+
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setInStockOnly(false)}
-                  className="mt-3 text-[13.5px] font-semibold text-[#067134] hover:underline"
+                  onClick={() => setSortMode("lowest_price")}
+                  className={`rounded-full px-4 py-1.5 text-[13px] font-semibold transition ${
+                    sortMode === "lowest_price"
+                      ? "bg-[#067134] text-white"
+                      : "border border-[#dce4de] bg-white text-[#28342d] hover:border-[#067134] hover:text-[#067134]"
+                  }`}
                 >
-                  Show all {product.offers.length} nearby shops
+                  Lowest price
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSortMode("nearest")}
+                  className={`rounded-full px-4 py-1.5 text-[13px] font-semibold transition ${
+                    sortMode === "nearest"
+                      ? "bg-[#067134] text-white"
+                      : "border border-[#dce4de] bg-white text-[#28342d] hover:border-[#067134] hover:text-[#067134]"
+                  }`}
+                >
+                  Nearest first
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setInStockOnly((prev) => !prev)}
+                  className={`rounded-full px-4 py-1.5 text-[13px] font-semibold transition ${
+                    inStockOnly
+                      ? "border border-[#067134] bg-[#e6f5ea] text-[#067134]"
+                      : "border border-[#dce4de] bg-white text-[#28342d] hover:border-[#067134] hover:text-[#067134]"
+                  }`}
+                >
+                  In stock only
                 </button>
               </div>
-            ) : (
-              visibleOffers.map((offer) => {
-                const isBestPrice = offer.price === product.minPrice;
-                const isInStock = offer.availability === "in_stock";
-                const enquirySent = sentShopIds.includes(offer.shopId);
+            </div>
 
-                return (
-                  <article
-                    key={offer.shopId}
-                    className={`flex flex-col justify-between gap-4 rounded-[18px] border bg-white p-5 shadow-[0_3px_14px_rgba(12,62,32,0.04)] transition sm:flex-row sm:items-center sm:px-6 ${
-                      isBestPrice
-                        ? "border-[#067134] ring-1 ring-[#067134]/15"
-                        : "border-[#e3ece6] hover:border-[#c8dfd0]"
-                    }`}
+            <div className="mt-5 space-y-3.5">
+              {visibleOffers.length === 0 ? (
+                <div className="rounded-[18px] border border-[#e3ece6] bg-white px-6 py-10 text-center">
+                  <p className="text-[15px] font-bold text-[#0d1410]">
+                    No shops match this filter right now.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setInStockOnly(false)}
+                    className="mt-3 text-[13.5px] font-semibold text-[#067134] hover:underline"
                   >
-                    {/* Left Shop Info */}
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <h3 className="text-[17px] font-bold text-[#0d1410]">
-                          {offer.shopName}
-                        </h3>
-                        {isBestPrice && (
-                          <span className="rounded-md bg-[#e1f5e6] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#067134]">
-                            Best price
-                          </span>
-                        )}
-                      </div>
+                    Show all {product.offers.length} nearby shops
+                  </button>
+                </div>
+              ) : (
+                visibleOffers.map((offer) => {
+                  const isBestPrice = offer.price === product.minPrice;
+                  const isInStock = offer.availability === "in_stock";
+                  const enquirySent = sentShopIds.includes(offer.shopId);
 
-                      <p className="mt-1 text-[13.5px] text-[#556259]">
-                        {offer.addressShort} • {offer.distanceKm} km •{" "}
-                        {offer.closingTimeLabel}
-                      </p>
-
-                      <div className="mt-2.5">
-                        <span
-                          className={`inline-flex rounded-md px-2.5 py-0.5 text-[11.5px] font-semibold ${
-                            isInStock
-                              ? "bg-[#e3f5e8] text-[#067134]"
-                              : "bg-[#fef3d6] text-[#9a6310]"
-                          }`}
-                        >
-                          {isInStock ? "In stock" : "Low stock"}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Right Price & Actions */}
-                    <div className="flex flex-col gap-3 sm:items-end">
-                      <div className="flex items-baseline gap-2.5">
-                        <span className="text-[22px] font-extrabold tracking-[-0.02em] text-[#0c130f]">
-                          ₹{offer.price}
-                        </span>
-                        {isBestPrice && offer.mrp > offer.price && (
-                          <span className="text-[13.5px] text-[#6d7a72] line-through">
-                            MRP ₹{offer.mrp}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => openEnquiryModal(offer)}
-                          className={`inline-flex items-center justify-center gap-1.5 rounded-[10px] px-4 py-2 text-[13.5px] font-semibold transition ${
-                            enquirySent
-                              ? "border border-[#cce7d4] bg-[#e9f6ec] text-[#067134]"
-                              : isBestPrice
-                                ? "bg-[#067134] text-white hover:bg-[#055c2a]"
-                                : "border border-[#067134] bg-white text-[#067134] hover:bg-[#f2faf4]"
-                          }`}
-                        >
-                          {enquirySent ? (
-                            <>
-                              <Check size={14} strokeWidth={2.5} />
-                              Enquiry Sent
-                            </>
-                          ) : (
-                            "Send Enquiry"
+                  return (
+                    <article
+                      key={`${offer.shopId}-${offer.variantId ?? "default"}`}
+                      className={`flex flex-col justify-between gap-4 rounded-[18px] border bg-white p-5 shadow-[0_3px_14px_rgba(12,62,32,0.04)] transition sm:flex-row sm:items-center sm:px-6 ${
+                        isBestPrice
+                          ? "border-[#067134] ring-1 ring-[#067134]/15"
+                          : "border-[#e3ece6] hover:border-[#c8dfd0]"
+                      }`}
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <h3 className="text-[17px] font-bold text-[#0d1410]">
+                            {offer.shopName}
+                          </h3>
+                          {isBestPrice && (
+                            <span className="rounded-md bg-[#e1f5e6] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#067134]">
+                              Best price
+                            </span>
                           )}
-                        </button>
+                        </div>
 
-                        <Link
-                          href={`/shops/${offer.shopId}`}
-                          className="inline-flex items-center justify-center rounded-[10px] border border-[#067134] bg-white px-4 py-2 text-[13.5px] font-semibold text-[#067134] transition hover:bg-[#f2faf4]"
-                        >
-                          View Shop
-                        </Link>
+                        <p className="mt-1 text-[13.5px] text-[#556259]">
+                          {offer.addressShort} • {offer.distanceKm} km •{" "}
+                          {offer.closingTimeLabel}
+                        </p>
+
+                        <div className="mt-2.5">
+                          <span
+                            className={`inline-flex rounded-md px-2.5 py-0.5 text-[11.5px] font-semibold ${
+                              isInStock
+                                ? "bg-[#e3f5e8] text-[#067134]"
+                                : "bg-[#fef3d6] text-[#9a6310]"
+                            }`}
+                          >
+                            {isInStock ? "In stock" : "Low stock"}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  </article>
-                );
-              })
-            )}
-          </div>
-        </section>
+
+                      <div className="flex flex-col gap-3 sm:items-end">
+                        <div className="flex items-baseline gap-2.5">
+                          <span className="text-[22px] font-extrabold tracking-[-0.02em] text-[#0c130f]">
+                            ₹{offer.price}
+                          </span>
+                          {isBestPrice && offer.mrp > offer.price && (
+                            <span className="text-[13.5px] text-[#6d7a72] line-through">
+                              MRP ₹{offer.mrp}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => openEnquiryModal(offer)}
+                            className={`inline-flex items-center justify-center gap-1.5 rounded-[10px] px-4 py-2 text-[13.5px] font-semibold transition ${
+                              enquirySent
+                                ? "border border-[#cce7d4] bg-[#e9f6ec] text-[#067134]"
+                                : isBestPrice
+                                  ? "bg-[#067134] text-white hover:bg-[#055c2a]"
+                                  : "border border-[#067134] bg-white text-[#067134] hover:bg-[#f2faf4]"
+                            }`}
+                          >
+                            {enquirySent ? (
+                              <>
+                                <Check size={14} strokeWidth={2.5} />
+                                Enquiry Sent
+                              </>
+                            ) : (
+                              "Send Enquiry"
+                            )}
+                          </button>
+
+                          <Link
+                            href={`/shops/${offer.shopId}`}
+                            className="inline-flex items-center justify-center rounded-[10px] border border-[#067134] bg-white px-4 py-2 text-[13.5px] font-semibold text-[#067134] transition hover:bg-[#f2faf4]"
+                          >
+                            View Shop
+                          </Link>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          </section>
+        )}
 
         {/* SIMILAR PRODUCTS NEARBY */}
         {product.similarProducts.length > 0 && (
@@ -621,8 +932,10 @@ export default function ProductDetailClient({
                   Send Enquiry to {enquiryOffer.shopName}
                 </h3>
                 <p className="mt-0.5 text-[12.5px] text-[#5c6860]">
-                  {product.name} • Listed at ₹{enquiryOffer.price} (
-                  {enquiryOffer.distanceKm} km away)
+                  {product.name}
+                  {enquiryVariantLabel ? ` (${enquiryVariantLabel})` : ""} •
+                  Listed at ₹{enquiryOffer.price} ({enquiryOffer.distanceKm} km
+                  away)
                 </p>
               </div>
               <button
@@ -665,10 +978,7 @@ export default function ProductDetailClient({
                     htmlFor="enquiry-phone"
                     className="mb-1 block text-[12.5px] font-semibold text-[#1c2620]"
                   >
-                    Phone{" "}
-                    <span className="font-normal text-[#6d7a72]">
-                      (optional)
-                    </span>
+                    Phone
                   </label>
                   <input
                     id="enquiry-phone"
@@ -697,15 +1007,17 @@ export default function ProductDetailClient({
                 />
               </div>
 
-              <div className="flex items-center justify-between rounded-[10px] bg-[#f4f8f5] px-3.5 py-2.5 text-[12px] text-[#4b574f]">
-                <span>Direct shop phone:</span>
-                <a
-                  href={`tel:${enquiryOffer.phone.replace(/\s+/g, "")}`}
-                  className="font-semibold text-[#067134] hover:underline"
-                >
-                  {enquiryOffer.phone}
-                </a>
-              </div>
+              {enquiryOffer.phone && (
+                <div className="flex items-center justify-between rounded-[10px] bg-[#f4f8f5] px-3.5 py-2.5 text-[12px] text-[#4b574f]">
+                  <span>Direct shop phone:</span>
+                  <a
+                    href={`tel:${enquiryOffer.phone.replace(/\s+/g, "")}`}
+                    className="font-semibold text-[#067134] hover:underline"
+                  >
+                    {enquiryOffer.phone}
+                  </a>
+                </div>
+              )}
 
               <div className="flex justify-end gap-2.5 pt-1">
                 <button
@@ -736,7 +1048,7 @@ export default function ProductDetailClient({
           onClick={() => setZoomOpen(false)}
         >
           <div
-            className="relative flex w-full max-w-[440px] flex-col items-center rounded-[22px] bg-[#f6f1e6] p-8 shadow-2xl"
+            className="relative flex w-full max-w-[460px] flex-col items-center rounded-[22px] bg-[#f6f1e6] p-8 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -748,20 +1060,28 @@ export default function ProductDetailClient({
               <X size={18} />
             </button>
 
-            <ProductPackArt
-              brand={product.brand}
-              packLabel={product.packLabel}
-              packSize={product.packSize}
-              packAccent={product.packAccent}
-              imageUrl={product.imageUrl}
-              name={product.name}
-            />
+            <div className="flex h-[300px] w-full items-center justify-center">
+              <ProductPackArt
+                brand={product.brand}
+                packLabel={product.packLabel}
+                packSize={selectedVariant?.label ?? product.packSize}
+                packAccent={product.packAccent}
+                imageUrl={activeImageUrl}
+                name={product.name}
+              />
+            </div>
 
             <p className="mt-5 text-center text-[16px] font-bold text-[#0d1410]">
               {product.name}
+              {selectedVariant && selectedVariant.label !== "Standard"
+                ? ` (${selectedVariant.label})`
+                : ""}
             </p>
             <p className="mt-1 text-center text-[13px] text-[#556259]">
-              {product.brand} • {product.packSize} pack • MRP ₹{product.mrp}
+              {product.brand} • ₹{displayPrice.toLocaleString("en-IN")}
+              {displayMrp > displayPrice
+                ? ` • MRP ₹${displayMrp.toLocaleString("en-IN")}`
+                : ""}
             </p>
           </div>
         </div>

@@ -21,7 +21,11 @@ import {
 } from "lucide-react";
 
 import { useShopkeeperWorkspace } from "@/components/shopkeeper/ShopkeeperShell";
-import { getCatalogueProducts } from "@/lib/api/catalogue";
+import {
+  fetchShopProducts,
+  type Product,
+  type ProductVariant,
+} from "@/lib/api/catalogue";
 import { ApiError } from "@/lib/api/client";
 import { getShopEnquiries, updateEnquiryStatus } from "@/lib/api/enquiries";
 import {
@@ -128,7 +132,9 @@ export default function ShopkeeperDashboardClient() {
 
     Promise.all([
       getShopInventory(activeShopId).catch(() => null),
-      getCatalogueProducts().catch(() => null),
+      fetchShopProducts(activeShopId, { includeInactive: true }).catch(
+        () => null,
+      ),
       getShopEnquiries(activeShopId).catch(() => null),
     ]).then(([inventoryList, catalogueProducts, enquiryList]) => {
       if (cancelled) return;
@@ -138,14 +144,27 @@ export default function ShopkeeperDashboardClient() {
         for (const inv of inventoryList) rawMap.set(inv.id, inv);
         rawInventoryRef.current = rawMap;
 
-        const byVariant = new Map(
-          (catalogueProducts ?? [])
-            .filter((p) => p.default_variant?.id)
-            .map((p) => [p.default_variant!.id, p]),
-        );
+        const byVariant = new Map<
+          string,
+          { product: Product; variant: ProductVariant }
+        >();
+        for (const p of catalogueProducts ?? []) {
+          for (const v of p.variants) {
+            byVariant.set(v.id, { product: p, variant: v });
+          }
+        }
 
         const mappedRows: DemandStockRow[] = inventoryList.map((inv) => {
-          const prod = byVariant.get(inv.variant_id);
+          const match = byVariant.get(inv.variant_id);
+          const prod = match?.product;
+          const variant = match?.variant;
+          const variantSuffix =
+            variant &&
+            variant.variant_label &&
+            variant.variant_label !== "Standard"
+              ? ` (${variant.variant_label})`
+              : "";
+
           const qty = Math.max(0, Math.floor(Number(inv.stock_quantity ?? 0)));
           const minLevel = Math.max(
             1,
@@ -160,7 +179,9 @@ export default function ShopkeeperDashboardClient() {
 
           return {
             id: inv.id,
-            productName: prod?.name ?? `Item ${inv.variant_id.slice(0, 6)}`,
+            productName: prod
+              ? `${prod.name}${variantSuffix}`
+              : `Item ${inv.variant_id.slice(0, 6)}`,
             brand: prod?.brand ?? "Local Store",
             localDemandLabel: inv.is_public ? "Listed publicly" : "Hidden",
             stockUnits: qty,

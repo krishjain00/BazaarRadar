@@ -18,6 +18,7 @@ export interface ShopResponse {
   show_products: boolean;
   show_prices: boolean;
   show_stock_status: boolean;
+  business_type?: string;
 }
 
 export interface MyShopResponse extends ShopResponse {
@@ -44,6 +45,7 @@ export interface ShopCreatePayload {
   show_products?: boolean;
   show_prices?: boolean;
   show_stock_status?: boolean;
+  business_type?: string;
 }
 
 export interface ShopMemberAddPayload {
@@ -85,6 +87,7 @@ export function getNearbyShops(params: {
   lng: number;
   radius_km?: number;
   city?: string;
+  business_type?: string;
 }): Promise<NearbyShopResponse[]> {
   const query = new URLSearchParams({
     lat: String(params.lat),
@@ -96,6 +99,9 @@ export function getNearbyShops(params: {
   }
   if (params.city?.trim()) {
     query.set("city", params.city.trim());
+  }
+  if (params.business_type?.trim()) {
+    query.set("business_type", params.business_type.trim().toLowerCase());
   }
 
   return apiRequest<NearbyShopResponse[]>(`/shops/nearby?${query.toString()}`);
@@ -125,6 +131,7 @@ export interface ShopUpdatePayload {
   show_products?: boolean;
   show_prices?: boolean;
   show_stock_status?: boolean;
+  business_type?: string;
 }
 
 export function updateShop(

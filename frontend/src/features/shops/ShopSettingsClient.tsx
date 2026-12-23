@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Plus,
   Trash2,
@@ -11,6 +12,13 @@ import {
 } from "lucide-react";
 
 import { useShopkeeperWorkspace } from "@/components/shopkeeper/ShopkeeperShell";
+import {
+  fetchBusinessTypes,
+  type BusinessTypeItem,
+} from "@/lib/api/catalogue";
+import { ApiError } from "@/lib/api/client";
+import { DEFAULT_LOCATION, isUuid } from "@/lib/api/location";
+import { addShopMember, createShop, updateShop } from "@/lib/api/shops";
 import {
   INITIAL_SHOP_SETTINGS,
   INITIAL_TEAM_MEMBERS,
@@ -24,9 +32,17 @@ import type {
   ShopTeamMember,
 } from "./settingsTypes";
 
-import { ApiError } from "@/lib/api/client";
-import { DEFAULT_LOCATION, isUuid } from "@/lib/api/location";
-import { addShopMember, createShop, updateShop } from "@/lib/api/shops";
+const DEFAULT_BUSINESS_TYPES: BusinessTypeItem[] = [
+  { slug: "clothing", label: "Clothing & Fashion" },
+  { slug: "groceries", label: "Groceries & Kirana" },
+  { slug: "electronics", label: "Electronics & Mobiles" },
+  { slug: "footwear", label: "Footwear" },
+  { slug: "bakery", label: "Bakery & Sweets" },
+  { slug: "pharmacy", label: "Pharmacy & Wellness" },
+  { slug: "home_decor", label: "Home & Kitchen" },
+  { slug: "stationery", label: "Books & Stationery" },
+  { slug: "general", label: "General Store" },
+];
 
 function ToggleSwitch({
   checked,
@@ -86,13 +102,21 @@ function RoleBadge({ role }: { role: ShopMemberRole }) {
 }
 
 export default function ShopSettingsClient() {
-  const { searchQuery, activeShop, shopsLoaded, refreshShops } = useShopkeeperWorkspace();
+  const { searchQuery, activeShop, shopsLoaded, refreshShops } =
+    useShopkeeperWorkspace();
+
+  const [businessTypes, setBusinessTypes] = useState<BusinessTypeItem[]>(
+    DEFAULT_BUSINESS_TYPES,
+  );
+  const [savedBusinessType, setSavedBusinessType] = useState<string>("general");
+  const [draftBusinessType, setDraftBusinessType] = useState<string>("general");
 
   const [savedSettings, setSavedSettings] = useState<ShopSettingsState>(
     INITIAL_SHOP_SETTINGS,
   );
   const [draft, setDraft] = useState<ShopSettingsState>(INITIAL_SHOP_SETTINGS);
-  const [members, setMembers] = useState<ShopTeamMember[]>(INITIAL_TEAM_MEMBERS);
+  const [members, setMembers] =
+    useState<ShopTeamMember[]>(INITIAL_TEAM_MEMBERS);
   const [activeTab, setActiveTab] = useState<SettingsSectionTab>("profile");
 
   // Add Member Modal State
@@ -115,6 +139,22 @@ export default function ShopSettingsClient() {
   const teamRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+    fetchBusinessTypes()
+      .then((list) => {
+        if (!cancelled && list.length > 0) {
+          setBusinessTypes(list);
+        }
+      })
+      .catch(() => {
+        // Keep DEFAULT_BUSINESS_TYPES fallback
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!activeShop) return;
     const hydrated: ShopSettingsState = {
       shopName: activeShop.name,
@@ -132,8 +172,11 @@ export default function ShopSettingsClient() {
       closingTime: "09:30 PM",
       acceptingInquiries: true,
     };
+    const bType = activeShop.business_type ?? "general";
     setSavedSettings(hydrated);
     setDraft(hydrated);
+    setSavedBusinessType(bType);
+    setDraftBusinessType(bType);
   }, [activeShop]);
 
   const showToast = (msg: string) => {
@@ -144,8 +187,10 @@ export default function ShopSettingsClient() {
   };
 
   const hasUnsavedChanges = useMemo(
-    () => JSON.stringify(draft) !== JSON.stringify(savedSettings),
-    [draft, savedSettings],
+    () =>
+      JSON.stringify(draft) !== JSON.stringify(savedSettings) ||
+      draftBusinessType !== savedBusinessType,
+    [draft, savedSettings, draftBusinessType, savedBusinessType],
   );
 
   const updateField = <K extends keyof ShopSettingsState>(
@@ -175,6 +220,7 @@ export default function ShopSettingsClient() {
 
   const handleDiscard = () => {
     setDraft(savedSettings);
+    setDraftBusinessType(savedBusinessType);
     showToast("Unsaved changes discarded.");
   };
 
@@ -210,6 +256,7 @@ export default function ShopSettingsClient() {
       try {
         await createShop({
           name: cleaned.shopName,
+          business_type: draftBusinessType,
           description: cleaned.description || null,
           phone: cleaned.phone,
           whatsapp_number: cleaned.whatsappNumber || null,
@@ -227,6 +274,7 @@ export default function ShopSettingsClient() {
         await refreshShops();
         setSavedSettings(cleaned);
         setDraft(cleaned);
+        setSavedBusinessType(draftBusinessType);
         showToast("Shop created and linked to your account.");
       } catch (err) {
         showToast(
@@ -243,6 +291,7 @@ export default function ShopSettingsClient() {
       try {
         await updateShop(activeShop.id, {
           name: cleaned.shopName,
+          business_type: draftBusinessType,
           description: cleaned.description || null,
           phone: cleaned.phone,
           whatsapp_number: cleaned.whatsappNumber || null,
@@ -258,6 +307,7 @@ export default function ShopSettingsClient() {
         await refreshShops();
         setSavedSettings(cleaned);
         setDraft(cleaned);
+        setSavedBusinessType(draftBusinessType);
         showToast("Shop settings saved successfully.");
       } catch (err) {
         showToast(
@@ -273,6 +323,7 @@ export default function ShopSettingsClient() {
 
     setSavedSettings(cleaned);
     setDraft(cleaned);
+    setSavedBusinessType(draftBusinessType);
     showToast("Shop settings saved in preview.");
   };
 
@@ -415,9 +466,9 @@ export default function ShopSettingsClient() {
             type="button"
             disabled={isSaving}
             onClick={() => handleSaveChanges()}
-            className="rounded-[10px] bg-[#067134] px-5 py-2 text-[13px] font-semibold text-white transition hover:bg-[#055c2a]"
+            className="rounded-[10px] bg-[#067134] px-5 py-2 text-[13px] font-semibold text-white transition hover:bg-[#055c2a] disabled:opacity-60"
           >
-            Save Changes
+            {isSaving ? "Saving..." : "Save Changes"}
           </button>
         </div>
       </section>
@@ -531,22 +582,51 @@ export default function ShopSettingsClient() {
                 />
               </div>
 
-              {/* Row 4: Postal Code */}
-              <div>
-                <label
-                  htmlFor="settings-postal"
-                  className="mb-1.5 block text-[13px] font-semibold text-[#1c2620]"
-                >
-                  Postal Code
-                </label>
-                <input
-                  id="settings-postal"
-                  type="text"
-                  maxLength={10}
-                  value={draft.postalCode}
-                  onChange={(e) => updateField("postalCode", e.target.value)}
-                  className="h-[42px] w-full rounded-[10px] border border-[#dce4de] bg-white px-3.5 text-[13.5px] text-[#101813] outline-none transition focus:border-[#067134] focus:ring-2 focus:ring-[#067134]/15"
-                />
+              {/* Row 4: Business Type & Postal Code */}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="settings-business-type"
+                    className="mb-1.5 block text-[13px] font-semibold text-[#1c2620]"
+                  >
+                    Business Type
+                  </label>
+                  <div className="relative">
+                    <select
+                      id="settings-business-type"
+                      value={draftBusinessType}
+                      onChange={(e) => setDraftBusinessType(e.target.value)}
+                      className="h-[42px] w-full cursor-pointer appearance-none rounded-[10px] border border-[#dce4de] bg-white pl-3.5 pr-9 text-[13.5px] font-medium text-[#101813] outline-none transition focus:border-[#067134] focus:ring-2 focus:ring-[#067134]/15"
+                    >
+                      {businessTypes.map((bt) => (
+                        <option key={bt.slug} value={bt.slug}>
+                          {bt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      size={15}
+                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#556259]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="settings-postal"
+                    className="mb-1.5 block text-[13px] font-semibold text-[#1c2620]"
+                  >
+                    Postal Code
+                  </label>
+                  <input
+                    id="settings-postal"
+                    type="text"
+                    maxLength={10}
+                    value={draft.postalCode}
+                    onChange={(e) => updateField("postalCode", e.target.value)}
+                    className="h-[42px] w-full rounded-[10px] border border-[#dce4de] bg-white px-3.5 text-[13.5px] text-[#101813] outline-none transition focus:border-[#067134] focus:ring-2 focus:ring-[#067134]/15"
+                  />
+                </div>
               </div>
 
               {/* Row 5: Store Description */}
@@ -960,9 +1040,9 @@ export default function ShopSettingsClient() {
                 <button
                   type="submit"
                   disabled={isAddingMember}
-                  className="rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white hover:bg-[#055c2a]"
+                  className="rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white hover:bg-[#055c2a] disabled:opacity-60"
                 >
-                  Add Member
+                  {isAddingMember ? "Adding..." : "Add Member"}
                 </button>
               </div>
             </form>

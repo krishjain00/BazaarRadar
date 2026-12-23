@@ -34,13 +34,15 @@ class SaleOut(BaseModel):
     payment_method: str
     total_amount: float
     items: list[SaleItemOut]
-    
+
+
 class SaleRecordOut(BaseModel):
     id: uuid.UUID
     shop_id: uuid.UUID
-    variant_id: uuid.UUID
+    variant_id: uuid.UUID | None = None
     product_name: str | None = None
     brand: str | None = None
+    variant_label: str | None = None
     variant_name: str | None = None
     quantity_sold: float
     unit_selling_price: float

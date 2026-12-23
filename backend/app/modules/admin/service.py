@@ -16,7 +16,12 @@ def get_admin_overview(db: Session) -> AdminOverviewOut:
     active_shops = (
         db.scalar(select(func.count(Shop.id)).where(Shop.status == "ACTIVE")) or 0
     )
-    total_products = db.scalar(select(func.count(Product.id))) or 0
+    total_products = (
+        db.scalar(
+            select(func.count(Product.id)).where(Product.deleted_at.is_(None))
+        )
+        or 0
+    )
     total_inventory_items = db.scalar(select(func.count(Inventory.id))) or 0
 
     return AdminOverviewOut(

@@ -1,8 +1,6 @@
 import {
-  getCatalogueProducts,
-  getCategories,
-  type CategoryResponse,
-  type ProductResponse,
+  fetchBusinessTypes,
+  type BusinessTypeItem,
 } from "@/lib/api/catalogue";
 import { getNearbyOffers, type NearbyProductOffer } from "@/lib/api/discovery";
 import { DEFAULT_LOCATION } from "@/lib/api/location";
@@ -20,25 +18,42 @@ import type {
   CategoryShopSummary,
 } from "./types";
 
-type OfferList = NearbyProductOffer[];
-type OffersByProduct = Map<string, OfferList>;
-type ProductById = Map<string, ProductResponse>;
-type ShopById = Map<string, NearbyShopResponse>;
-type ShopCounts = Map<string, number>;
-type StringSet = Set<string>;
-type PresetBySlug = Map<string, CategoryMeta>;
+type LiveOffer = NearbyProductOffer & {
+  business_type?: string;
+  category_name?: string | null;
+  variant_label?: string;
+  primary_image_url?: string | null;
+};
+
+type LiveShop = NearbyShopResponse & {
+  business_type?: string;
+};
 
 function inferIcon(name: string): CategoryIconName {
   const text = name.toLowerCase();
   if (text.includes("dairy") || text.includes("milk")) return "milk";
   if (text.includes("fruit") || text.includes("veg")) return "apple";
-  if (text.includes("snack") || text.includes("bakery") || text.includes("sweet")) {
+  if (
+    text.includes("snack") ||
+    text.includes("bakery") ||
+    text.includes("sweet")
+  ) {
     return "cookie";
   }
-  if (text.includes("personal") || text.includes("care") || text.includes("beauty")) {
+  if (
+    text.includes("personal") ||
+    text.includes("care") ||
+    text.includes("beauty") ||
+    text.includes("cloth") ||
+    text.includes("fashion")
+  ) {
     return "sparkles";
   }
-  if (text.includes("household") || text.includes("clean") || text.includes("home")) {
+  if (
+    text.includes("household") ||
+    text.includes("clean") ||
+    text.includes("home")
+  ) {
     return "home";
   }
   return "basket";
@@ -61,82 +76,6 @@ function getPackAccent(icon: CategoryIconName): string {
   }
 }
 
-function inferLiveSubcategory(
-  productName: string,
-  category: CategoryMeta,
-): string {
-  const text = productName.toLowerCase();
-
-  if (category.slug === "groceries") {
-    if (text.includes("oil") || text.includes("ghee")) return "Cooking Oils";
-    if (text.includes("dal") || text.includes("pulse") || text.includes("chana")) {
-      return "Pulses & Dal";
-    }
-    if (text.includes("tea") || text.includes("coffee") || text.includes("juice")) {
-      return "Tea & Beverages";
-    }
-    return "Staples & Grains";
-  }
-
-  if (category.slug === "dairy") {
-    if (text.includes("paneer") || text.includes("curd") || text.includes("dahi")) {
-      return "Paneer & Curd";
-    }
-    if (text.includes("butter") || text.includes("cheese")) {
-      return "Butter & Cheese";
-    }
-    return "Fresh Milk";
-  }
-
-  if (category.slug === "fruits-and-vegetables") {
-    if (
-      text.includes("apple") ||
-      text.includes("banana") ||
-      text.includes("mango") ||
-      text.includes("fruit")
-    ) {
-      return "Seasonal Fruits";
-    }
-    if (text.includes("coriander") || text.includes("spinach") || text.includes("mint")) {
-      return "Herbs & Greens";
-    }
-    return "Fresh Vegetables";
-  }
-
-  if (category.slug === "snacks") {
-    if (text.includes("noodle") || text.includes("maggi") || text.includes("pasta")) {
-      return "Noodles & Pasta";
-    }
-    if (text.includes("biscuit") || text.includes("cookie") || text.includes("chocolate")) {
-      return "Biscuits & Sweets";
-    }
-    return "Namkeen & Bhujia";
-  }
-
-  if (category.slug === "personal-care") {
-    if (text.includes("paste") || text.includes("brush") || text.includes("colgate")) {
-      return "Oral Care";
-    }
-    if (text.includes("shampoo") || text.includes("cream") || text.includes("lotion")) {
-      return "Hair & Skin";
-    }
-    return "Bath & Body";
-  }
-
-  if (category.slug === "household") {
-    if (text.includes("dish")) return "Dishwash & Kitchen";
-    if (text.includes("detergent") || text.includes("surf") || text.includes("wash")) {
-      return "Laundry Care";
-    }
-    if (text.includes("floor") || text.includes("cleaner")) {
-      return "Surface Cleaners";
-    }
-    return "Dishwash & Kitchen";
-  }
-
-  return category.subcategories[0] ?? category.name;
-}
-
 function slugifyRaw(raw: string): string {
   let decoded = raw;
   try {
@@ -153,7 +92,7 @@ function slugifyRaw(raw: string): string {
     .replace(/^-|-$/g, "");
 }
 
-function canonicalDbSlug(raw: string): string {
+function canonicalSlug(raw: string): string {
   const slug = slugifyRaw(raw);
   if (slug === "fruits-vegetables" || slug === "fruits-veg") {
     return "fruits-and-vegetables";
@@ -161,36 +100,35 @@ function canonicalDbSlug(raw: string): string {
   return slug;
 }
 
-function buildAllCategories(backendCategories: CategoryResponse[]): CategoryMeta[] {
-  const presetBySlug: PresetBySlug = new Map(
+function buildAllCategories(businessTypes: BusinessTypeItem[]): CategoryMeta[] {
+  const presetBySlug = new Map<string, CategoryMeta>(
     CATEGORY_LIST.map((preset) => [preset.slug, preset]),
   );
-  const seenSlugs: StringSet = new Set();
+  const seen = new Set<string>();
   const merged: CategoryMeta[] = [];
 
-  for (const cat of backendCategories) {
-    if (!cat.is_active) continue;
-    const slug = canonicalDbSlug(cat.slug || cat.name);
-    if (!slug || seenSlugs.has(slug)) continue;
+  for (const bt of businessTypes) {
+    const slug = canonicalSlug(bt.slug || bt.label);
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
 
-    seenSlugs.add(slug);
     const preset = presetBySlug.get(slug);
     if (preset) {
       merged.push(preset);
     } else {
       merged.push({
         slug,
-        name: cat.name.trim(),
-        description: `Compare ${cat.name.trim().toLowerCase()} products and live stock across local shops in ${DEFAULT_LOCATION.label}.`,
-        icon: inferIcon(cat.name),
+        name: bt.label.trim(),
+        description: `Browse ${bt.label.trim().toLowerCase()} products and live stock from local shops in ${DEFAULT_LOCATION.label}.`,
+        icon: inferIcon(bt.label),
         subcategories: [],
       });
     }
   }
 
   for (const preset of CATEGORY_LIST) {
-    if (!seenSlugs.has(preset.slug)) {
-      seenSlugs.add(preset.slug);
+    if (!seen.has(preset.slug)) {
+      seen.add(preset.slug);
       merged.push(preset);
     }
   }
@@ -202,24 +140,25 @@ export async function resolveCategoryPageData(rawSlug: string): Promise<{
   data: CategoryPageData | null;
   allCategories: CategoryMeta[];
 }> {
-  const [backendCategories, catalogueProducts, nearbyOffers, nearbyShops] =
-    await Promise.all([
-      getCategories().catch(() => [] as CategoryResponse[]),
-      getCatalogueProducts().catch(() => [] as ProductResponse[]),
-      getNearbyOffers({
-        lat: DEFAULT_LOCATION.lat,
-        lng: DEFAULT_LOCATION.lng,
-        radius_km: 25,
-      }).catch(() => [] as NearbyProductOffer[]),
-      getNearbyShops({
-        lat: DEFAULT_LOCATION.lat,
-        lng: DEFAULT_LOCATION.lng,
-        radius_km: 25,
-      }).catch(() => [] as NearbyShopResponse[]),
-    ]);
+  const [businessTypes, nearbyOffersRaw, nearbyShopsRaw] = await Promise.all([
+    fetchBusinessTypes().catch(() => [] as BusinessTypeItem[]),
+    getNearbyOffers({
+      lat: DEFAULT_LOCATION.lat,
+      lng: DEFAULT_LOCATION.lng,
+      radius_km: 25,
+    }).catch(() => [] as NearbyProductOffer[]),
+    getNearbyShops({
+      lat: DEFAULT_LOCATION.lat,
+      lng: DEFAULT_LOCATION.lng,
+      radius_km: 25,
+    }).catch(() => [] as NearbyShopResponse[]),
+  ]);
 
-  const allCategories = buildAllCategories(backendCategories);
-  const requestedRaw = canonicalDbSlug(rawSlug);
+  const nearbyOffers = nearbyOffersRaw as LiveOffer[];
+  const nearbyShops = nearbyShopsRaw as LiveShop[];
+
+  const allCategories = buildAllCategories(businessTypes);
+  const requestedRaw = canonicalSlug(rawSlug);
   const requestedNorm = normalizeSlug(rawSlug);
   const category =
     allCategories.find((cat) => cat.slug === requestedRaw) ??
@@ -229,36 +168,24 @@ export async function resolveCategoryPageData(rawSlug: string): Promise<{
     return { data: null, allCategories };
   }
 
-  // Match requested category + its direct active child categories in DB
-  const matchedCategoryIds: StringSet = new Set();
-  const activeBackendCats = backendCategories.filter((c) => c.is_active);
-
-  for (const cat of activeBackendCats) {
-    const catCanonical = canonicalDbSlug(cat.slug || cat.name);
-    if (catCanonical === category.slug) {
-      matchedCategoryIds.add(cat.id);
-    }
-  }
-
-  for (const cat of activeBackendCats) {
-    if (cat.parent_category_id && matchedCategoryIds.has(cat.parent_category_id)) {
-      matchedCategoryIds.add(cat.id);
-    }
-  }
-
-  const productById: ProductById = new Map();
-  for (const prod of catalogueProducts) {
-    if (prod.is_active && matchedCategoryIds.has(prod.category_id)) {
-      productById.set(prod.id, prod);
-    }
-  }
-
-  const shopById: ShopById = new Map(nearbyShops.map((s) => [s.id, s]));
-  const offersByProduct: OffersByProduct = new Map();
-  const shopMatchCounts: ShopCounts = new Map();
+  const shopById = new Map<string, LiveShop>(nearbyShops.map((s) => [s.id, s]));
+  const offersByProduct = new Map<string, LiveOffer[]>();
+  const shopMatchCounts = new Map<string, number>();
 
   for (const offer of nearbyOffers) {
-    if (!productById.has(offer.product_id)) continue;
+    const shop = shopById.get(offer.shop_id);
+    const offerTypeSlug = canonicalSlug(
+      offer.business_type ?? shop?.business_type ?? "",
+    );
+    const offerCatSlug = canonicalSlug(offer.category_name ?? "");
+
+    const matchesCategory =
+      offerTypeSlug === category.slug ||
+      offerCatSlug === category.slug ||
+      (category.slug === "general" && offerTypeSlug === "general");
+
+    if (!matchesCategory) continue;
+
     const list = offersByProduct.get(offer.product_id) ?? [];
     list.push(offer);
     offersByProduct.set(offer.product_id, list);
@@ -266,16 +193,17 @@ export async function resolveCategoryPageData(rawSlug: string): Promise<{
 
   const packAccent = getPackAccent(category.icon);
   const liveProducts: CategoryProductItem[] = [];
+  const discoveredSubcats = new Set<string>(category.subcategories);
 
   for (const [productId, group] of offersByProduct.entries()) {
-    const prod = productById.get(productId);
-    if (!prod || group.length === 0) continue;
+    if (group.length === 0) continue;
 
     const prices = group
       .map((o) => Number(o.selling_price ?? 0))
       .filter((p) => Number.isFinite(p) && p > 0);
     const minPrice = prices.length > 0 ? Math.round(Math.min(...prices)) : 0;
-    const maxPrice = prices.length > 0 ? Math.round(Math.max(...prices)) : minPrice;
+    const maxPrice =
+      prices.length > 0 ? Math.round(Math.max(...prices)) : minPrice;
     const mrp = minPrice > 0 ? Math.ceil((maxPrice * 1.08) / 5) * 5 : 0;
 
     const nearest = [...group].sort(
@@ -284,7 +212,7 @@ export async function resolveCategoryPageData(rawSlug: string): Promise<{
     const nearestShop = shopById.get(nearest.shop_id);
     const stateLabel = nearestShop?.state ?? "Rajasthan";
 
-    const uniqueShopIds: StringSet = new Set();
+    const uniqueShopIds = new Set<string>();
     for (const offer of group) {
       uniqueShopIds.add(offer.shop_id);
     }
@@ -292,17 +220,24 @@ export async function resolveCategoryPageData(rawSlug: string): Promise<{
       shopMatchCounts.set(shopId, (shopMatchCounts.get(shopId) ?? 0) + 1);
     }
 
+    const subcat =
+      nearest.category_name?.trim() ||
+      category.subcategories[0] ||
+      category.name;
+    discoveredSubcats.add(subcat);
+
+    const variantSummary =
+      group.length > 1
+        ? `${group.length} variants`
+        : (nearest.variant_label ?? nearest.variant_name ?? "Standard");
+
     liveProducts.push({
       id: productId,
-      name: prod.name,
-      brand: prod.brand ?? "Local Brand",
-      packSize:
-        nearest.variant_name ??
-        prod.default_variant?.variant_name ??
-        prod.base_unit ??
-        "1 unit",
+      name: nearest.product_name,
+      brand: nearest.brand ?? "Local Store",
+      packSize: variantSummary,
       sidebarCategory: category.name,
-      subcategory: inferLiveSubcategory(prod.name, category),
+      subcategory: subcat,
       minPrice,
       maxPrice,
       mrp,
@@ -311,10 +246,20 @@ export async function resolveCategoryPageData(rawSlug: string): Promise<{
       nearestShopId: nearest.shop_id,
       nearestShopName: nearest.shop_name,
       nearestDistanceKm: Number((nearest.distance_meters / 1000).toFixed(1)),
-      area: `${nearest.city}, ${stateLabel}`,
+      area: `${nearest.city ?? "Jaipur"}, ${stateLabel}`,
       packAccent,
-      packLabel: prod.name,
+      packLabel: nearest.product_name,
     });
+  }
+
+  // Include nearby shops whose business_type matches even if they have 0 offers yet
+  for (const shop of nearbyShops) {
+    if (
+      canonicalSlug(shop.business_type ?? "") === category.slug &&
+      !shopMatchCounts.has(shop.id)
+    ) {
+      shopMatchCounts.set(shop.id, 0);
+    }
   }
 
   const liveShops: CategoryShopSummary[] = [];
@@ -332,7 +277,9 @@ export async function resolveCategoryPageData(rawSlug: string): Promise<{
       name: shop?.name ?? fallbackOffer?.shop_name ?? "Local Shop",
       addressShort: shop?.address_line ?? city,
       distanceKm: Number(
-        ((shop?.distance_meters ?? fallbackOffer?.distance_meters ?? 0) / 1000).toFixed(1),
+        (
+          (shop?.distance_meters ?? fallbackOffer?.distance_meters ?? 0) / 1000
+        ).toFixed(1),
       ),
       productCount: matchedCount,
       isOpen: statusUpper === "ACTIVE" || statusUpper === "APPROVED",
@@ -341,16 +288,17 @@ export async function resolveCategoryPageData(rawSlug: string): Promise<{
   }
 
   liveShops.sort((a, b) => {
-    if (b.productCount !== a.productCount) return b.productCount - a.productCount;
+    if (b.productCount !== a.productCount) {
+      return b.productCount - a.productCount;
+    }
     return a.distanceKm - b.distanceKm;
   });
 
-  // Merge with mock preset data if available
   const mockData = CATEGORY_LIST.some((c) => c.slug === category.slug)
     ? getCategoryPageData(category.slug)
     : null;
-  const liveProductIds: StringSet = new Set(liveProducts.map((p) => p.id));
-  const liveShopIds: StringSet = new Set(liveShops.map((s) => s.id));
+  const liveProductIds = new Set(liveProducts.map((p) => p.id));
+  const liveShopIds = new Set(liveShops.map((s) => s.id));
 
   const products = [
     ...liveProducts,
@@ -361,13 +309,18 @@ export async function resolveCategoryPageData(rawSlug: string): Promise<{
     ...(mockData?.shops ?? []).filter((s) => !liveShopIds.has(s.id)),
   ];
 
-  const areaSet: StringSet = new Set([DEFAULT_LOCATION.label]);
+  const areaSet = new Set<string>([DEFAULT_LOCATION.label]);
   for (const p of products) areaSet.add(p.area);
   for (const s of shops) areaSet.add(s.area);
 
+  const enrichedCategory: CategoryMeta = {
+    ...category,
+    subcategories: Array.from(discoveredSubcats),
+  };
+
   return {
     data: {
-      category,
+      category: enrichedCategory,
       allCategories,
       products,
       shops,

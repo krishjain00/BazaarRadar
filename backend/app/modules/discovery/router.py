@@ -15,6 +15,7 @@ def nearby_products_endpoint(
     radius_km: float = Query(default=5.0, gt=0, le=100),
     q: str | None = Query(default=None),
     in_stock_only: bool = Query(default=True),
+    business_type: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
     return search_nearby_products(
@@ -24,4 +25,5 @@ def nearby_products_endpoint(
         radius_km=radius_km,
         q=q,
         in_stock_only=in_stock_only,
+        business_type=business_type,
     )

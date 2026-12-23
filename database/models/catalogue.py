@@ -1,225 +1,117 @@
 import uuid
-
+from datetime import datetime, timezone
 from sqlalchemy import (
     Boolean,
+    Column,
     DateTime,
     ForeignKey,
     Index,
+    Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
-    func,
-    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import Mapped, mapped_column
-
+from sqlalchemy.orm import relationship
 
 from database.base import Base
 
 
-class Category(Base):
-    __tablename__ = "categories"
-
-    __table_args__ = (
-        Index("idx_categories_parent", "parent_category_id"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        primary_key=True,
-        default=uuid.uuid4,
-        server_default=text("gen_random_uuid()"),
-    )
-
-    parent_category_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("categories.id"),
-        nullable=True,
-    )
-
-    name: Mapped[str] = mapped_column(String(100), nullable=False)
-    slug: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
-
-    is_active: Mapped[bool] = mapped_column(
-        Boolean,
-        nullable=False,
-        default=True,
-        server_default=text("true"),
-    )
+def utcnow():
+    return datetime.now(timezone.utc)
 
 
 class ShopCategory(Base):
     __tablename__ = "shop_categories"
 
-    shop_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("shops.id", ondelete="CASCADE"),
-        primary_key=True,
-    )
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    shop_id = Column(UUID(as_uuid=True), ForeignKey("shops.id", ondelete="CASCADE"), nullable=False, index=True)
 
-    category_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("categories.id", ondelete="CASCADE"),
-        primary_key=True,
+    name = Column(String(120), nullable=False)
+    slug = Column(String(140), nullable=False)
+    description = Column(Text, nullable=True)
+    display_order = Column(Integer, nullable=False, default=0)
+    is_active = Column(Boolean, nullable=False, default=True)
+
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+    products = relationship("Product", back_populates="category")
+
+    __table_args__ = (
+        UniqueConstraint("shop_id", "slug", name="uq_shop_category_shop_slug"),
     )
 
 
 class Product(Base):
     __tablename__ = "products"
 
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    shop_id = Column(UUID(as_uuid=True), ForeignKey("shops.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Category delete hone par product delete nahi hoga, uncategorized (NULL) ho jayega
+    category_id = Column(UUID(as_uuid=True), ForeignKey("shop_categories.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    name = Column(String(200), nullable=False)
+    slug = Column(String(220), nullable=False)
+    description = Column(Text, nullable=True)
+    brand = Column(String(120), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+
+    category = relationship("ShopCategory", back_populates="products")
+    variants = relationship("ProductVariant", back_populates="product", cascade="all, delete-orphan")
+    images = relationship("ProductImage", back_populates="product", cascade="all, delete-orphan")
+
     __table_args__ = (
-        Index("idx_products_category", "category_id"),
-        Index(
-            "idx_products_name_trgm",
-            "name",
-            postgresql_using="gin",
-            postgresql_ops={"name": "gin_trgm_ops"},
-        ),
-        Index(
-            "idx_products_brand_trgm",
-            "brand",
-            postgresql_using="gin",
-            postgresql_ops={"brand": "gin_trgm_ops"},
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        primary_key=True,
-        default=uuid.uuid4,
-        server_default=text("gen_random_uuid()"),
-    )
-
-    category_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("categories.id"),
-        nullable=False,
-    )
-
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
-    normalized_name: Mapped[str] = mapped_column(String(200), nullable=False)
-    brand: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    base_unit: Mapped[str] = mapped_column(String(30), nullable=False)
-
-    is_active: Mapped[bool] = mapped_column(
-        Boolean,
-        nullable=False,
-        default=True,
-        server_default=text("true"),
-    )
-
-    created_at: Mapped[DateTime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
+        UniqueConstraint("shop_id", "slug", name="uq_product_shop_slug"),
+        Index("ix_products_shop_active", "shop_id", "is_active"),
     )
 
 
 class ProductVariant(Base):
     __tablename__ = "product_variants"
 
-    __table_args__ = (
-        Index("idx_product_variants_product", "product_id"),
-        Index(
-            "uq_product_variants_sku",
-            "sku",
-            unique=True,
-            postgresql_where=text("sku IS NOT NULL"),
-        ),
-        Index(
-            "uq_product_variants_barcode",
-            "barcode",
-            unique=True,
-            postgresql_where=text("barcode IS NOT NULL"),
-        ),
-    )
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    product_id = Column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        primary_key=True,
-        default=uuid.uuid4,
-        server_default=text("gen_random_uuid()"),
-    )
+    sku = Column(String(100), nullable=True)
+    # Example: "XL • Black" ya "500g" ya "Standard" (default variant ke liye)
+    variant_label = Column(String(150), nullable=False, default="Standard")
+    # Example: {"size": "XL", "color": "Black"} ya {"pack": "500g"}
+    attributes = Column(JSONB, nullable=False, default=dict)
 
-    product_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("products.id"),
-        nullable=False,
-    )
+    price = Column(Numeric(10, 2), nullable=False)
+    mrp = Column(Numeric(10, 2), nullable=True)
 
-    variant_name: Mapped[str] = mapped_column(
-        String(150),
-        nullable=False,
-        default="Default",
-        server_default=text("'Default'"),
-    )
+    is_default = Column(Boolean, nullable=False, default=False)
+    is_active = Column(Boolean, nullable=False, default=True)
 
-    attributes: Mapped[dict] = mapped_column(
-        JSONB,
-        nullable=False,
-        default=dict,
-        server_default=text("'{}'::jsonb"),
-    )
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
 
-    sku: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    barcode: Mapped[str | None] = mapped_column(String(100), nullable=True)
-
-    is_active: Mapped[bool] = mapped_column(
-        Boolean,
-        nullable=False,
-        default=True,
-        server_default=text("true"),
-    )
+    product = relationship("Product", back_populates="variants")
+    images = relationship("ProductImage", back_populates="variant")
 
 
-class ShopProductListing(Base):
-    __tablename__ = "shop_product_listings"
+class ProductImage(Base):
+    __tablename__ = "product_images"
 
-    __table_args__ = (
-        UniqueConstraint(
-            "shop_id",
-            "variant_id",
-            name="uq_shop_product_listings_shop_variant",
-        ),
-    )
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    product_id = Column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Optional: agar specific color/variant ki alag photo ho
+    variant_id = Column(UUID(as_uuid=True), ForeignKey("product_variants.id", ondelete="SET NULL"), nullable=True, index=True)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        primary_key=True,
-        default=uuid.uuid4,
-        server_default=text("gen_random_uuid()"),
-    )
+    image_url = Column(String(500), nullable=False)
+    display_order = Column(Integer, nullable=False, default=0)
+    is_primary = Column(Boolean, nullable=False, default=False)
 
-    shop_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("shops.id", ondelete="CASCADE"),
-        nullable=False,
-    )
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
-    variant_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("product_variants.id"),
-        nullable=False,
-    )
-
-    is_public: Mapped[bool] = mapped_column(
-        Boolean,
-        nullable=False,
-        default=False,
-        server_default=text("false"),
-    )
-
-    created_at: Mapped[DateTime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-    )
-
-    updated_at: Mapped[DateTime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        onupdate=func.now(),
-    )
+    product = relationship("Product", back_populates="images")
+    variant = relationship("ProductVariant", back_populates="images")

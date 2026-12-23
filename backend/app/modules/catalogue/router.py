@@ -1,188 +1,285 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.core.permissions import require_admin_user
-
 from app.modules.catalogue.schemas import (
-    CategoryCreate,
-    CategoryResponse,
+    BusinessTypeItem,
     ProductCreate,
+    ProductImageResponse,
     ProductResponse,
+    ProductUpdate,
+    ProductVariantCreate,
     ProductVariantResponse,
-    ShopProductListingCreate,
-    ShopProductListingResponse,
+    ProductVariantUpdate,
+    ShopCategoryCreate,
     ShopCategoryResponse,
+    ShopCategoryUpdate,
 )
-
 from app.modules.catalogue.service import (
-    create_category,
-    create_product,
-    list_categories,
-    search_products,
-    add_shop_product_listing,
-    remove_shop_product_listing,
-    assign_shop_category,
+    add_product_variant,
+    create_shop_category,
+    create_shop_product,
+    delete_product_image,
+    delete_product_variant,
+    delete_shop_category,
+    delete_shop_product,
+    get_product_detail,
+    list_business_types,
     list_shop_categories,
-    remove_shop_category,
+    list_shop_products,
+    update_product_variant,
+    update_shop_category,
+    update_shop_product,
+    upload_product_image,
 )
-
-from database.models.catalogue import Category
 
 router = APIRouter(prefix="/catalogue", tags=["Catalogue"])
 
 
-def _to_product_response(prod, variant) -> ProductResponse:
-    return ProductResponse(
-        id=prod.id,
-        category_id=prod.category_id,
-        name=prod.name,
-        normalized_name=prod.normalized_name,
-        brand=prod.brand,
-        description=prod.description,
-        base_unit=prod.base_unit,
-        is_active=prod.is_active,
-        default_variant=(
-            ProductVariantResponse.model_validate(variant) if variant else None
-        ),
-    )
+# ---------- Platform Business Verticals ----------
 
+@router.get("/business-types", response_model=list[BusinessTypeItem])
+def list_business_types_endpoint():
+    return list_business_types()
+
+
+# ---------- Shop Categories (Shopkeeper Owned) ----------
 
 @router.post(
-    "/categories",
-    response_model=CategoryResponse,
+    "/shops/{shop_id}/categories",
+    response_model=ShopCategoryResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def create_category_endpoint(
-    payload: CategoryCreate,
-    db: Session = Depends(get_db),
-    _=Depends(require_admin_user),
-):
-    return create_category(db=db, payload=payload)
-
-
-@router.get("/categories", response_model=list[CategoryResponse])
-def list_categories_endpoint(db: Session = Depends(get_db)):
-    return list_categories(db=db)
-
-
-@router.post(
-    "/products",
-    response_model=ProductResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-def create_product_endpoint(
-    payload: ProductCreate,
-    db: Session = Depends(get_db),
-    _=Depends(require_admin_user),
-):
-    product, variant = create_product(db=db, payload=payload)
-    return _to_product_response(product, variant)
-
-
-@router.get("/products", response_model=list[ProductResponse])
-def search_products_endpoint(
-    q: str | None = Query(default=None),
-    category_id: uuid.UUID | None = Query(default=None),
-    db: Session = Depends(get_db),
-):
-    items = search_products(db=db, q=q, category_id=category_id)
-    return [_to_product_response(prod, var) for prod, var in items]
-
-
-@router.post(
-    "/shops/{shop_id}/listings",
-    response_model=ShopProductListingResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-def add_shop_product_listing_endpoint(
+def create_shop_category_endpoint(
     shop_id: uuid.UUID,
-    payload: ShopProductListingCreate,
+    payload: ShopCategoryCreate,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    return add_shop_product_listing(
+    return create_shop_category(db=db, shop_id=shop_id, user_id=current_user.id, payload=payload)
+
+
+@router.get("/shops/{shop_id}/categories", response_model=list[ShopCategoryResponse])
+def list_shop_categories_endpoint(
+    shop_id: uuid.UUID,
+    include_inactive: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    return list_shop_categories(db=db, shop_id=shop_id, include_inactive=include_inactive)
+
+
+@router.patch(
+    "/shops/{shop_id}/categories/{category_id}",
+    response_model=ShopCategoryResponse,
+)
+def update_shop_category_endpoint(
+    shop_id: uuid.UUID,
+    category_id: uuid.UUID,
+    payload: ShopCategoryUpdate,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    return update_shop_category(
         db=db,
         shop_id=shop_id,
-        payload=payload,
+        category_id=category_id,
         user_id=current_user.id,
+        payload=payload,
+    )
+
+
+@router.delete("/shops/{shop_id}/categories/{category_id}", status_code=status.HTTP_200_OK)
+def delete_shop_category_endpoint(
+    shop_id: uuid.UUID,
+    category_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    return delete_shop_category(
+        db=db, shop_id=shop_id, category_id=category_id, user_id=current_user.id
+    )
+
+
+# ---------- Shop Products (Shopkeeper Owned) ----------
+
+@router.post(
+    "/shops/{shop_id}/products",
+    response_model=ProductResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_shop_product_endpoint(
+    shop_id: uuid.UUID,
+    payload: ProductCreate,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    return create_shop_product(db=db, shop_id=shop_id, user_id=current_user.id, payload=payload)
+
+
+@router.get("/shops/{shop_id}/products", response_model=list[ProductResponse])
+def list_shop_products_endpoint(
+    shop_id: uuid.UUID,
+    category_id: uuid.UUID | None = Query(default=None),
+    q: str | None = Query(default=None),
+    include_inactive: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    return list_shop_products(
+        db=db,
+        shop_id=shop_id,
+        category_id=category_id,
+        q=q,
+        include_inactive=include_inactive,
+    )
+
+
+@router.get("/products/{product_id}", response_model=ProductResponse)
+def get_product_detail_endpoint(
+    product_id: uuid.UUID,
+    db: Session = Depends(get_db),
+):
+    return get_product_detail(db=db, product_id=product_id)
+
+
+@router.patch("/shops/{shop_id}/products/{product_id}", response_model=ProductResponse)
+def update_shop_product_endpoint(
+    shop_id: uuid.UUID,
+    product_id: uuid.UUID,
+    payload: ProductUpdate,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    return update_shop_product(
+        db=db,
+        shop_id=shop_id,
+        product_id=product_id,
+        user_id=current_user.id,
+        payload=payload,
+    )
+
+
+@router.delete("/shops/{shop_id}/products/{product_id}", status_code=status.HTTP_200_OK)
+def delete_shop_product_endpoint(
+    shop_id: uuid.UUID,
+    product_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    return delete_shop_product(
+        db=db, shop_id=shop_id, product_id=product_id, user_id=current_user.id
+    )
+
+
+# ---------- Product Variants (S, M, L, XL / Colors / Packs) ----------
+
+@router.post(
+    "/shops/{shop_id}/products/{product_id}/variants",
+    response_model=ProductVariantResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_product_variant_endpoint(
+    shop_id: uuid.UUID,
+    product_id: uuid.UUID,
+    payload: ProductVariantCreate,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    return add_product_variant(
+        db=db,
+        shop_id=shop_id,
+        product_id=product_id,
+        user_id=current_user.id,
+        payload=payload,
+    )
+
+
+@router.patch(
+    "/shops/{shop_id}/products/{product_id}/variants/{variant_id}",
+    response_model=ProductVariantResponse,
+)
+def update_product_variant_endpoint(
+    shop_id: uuid.UUID,
+    product_id: uuid.UUID,
+    variant_id: uuid.UUID,
+    payload: ProductVariantUpdate,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    return update_product_variant(
+        db=db,
+        shop_id=shop_id,
+        product_id=product_id,
+        variant_id=variant_id,
+        user_id=current_user.id,
+        payload=payload,
     )
 
 
 @router.delete(
-    "/shops/{shop_id}/listings/{variant_id}",
-    response_model=ShopProductListingResponse,
+    "/shops/{shop_id}/products/{product_id}/variants/{variant_id}",
+    status_code=status.HTTP_200_OK,
 )
-def remove_shop_product_listing_endpoint(
+def delete_product_variant_endpoint(
     shop_id: uuid.UUID,
+    product_id: uuid.UUID,
     variant_id: uuid.UUID,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    return remove_shop_product_listing(
+    return delete_product_variant(
         db=db,
         shop_id=shop_id,
+        product_id=product_id,
         variant_id=variant_id,
         user_id=current_user.id,
     )
-    
+
+
+# ---------- Product Images ----------
+
 @router.post(
-    "/shops/{shop_id}/categories/{category_id}",
-    response_model=ShopCategoryResponse,
+    "/shops/{shop_id}/products/{product_id}/images",
+    response_model=ProductImageResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def assign_shop_category_endpoint(
+async def upload_product_image_endpoint(
     shop_id: uuid.UUID,
-    category_id: uuid.UUID,
+    product_id: uuid.UUID,
+    file: UploadFile = File(...),
+    variant_id: uuid.UUID | None = Form(default=None),
+    is_primary: bool = Form(default=False),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    shop_category = assign_shop_category(
+    return await upload_product_image(
         db=db,
         shop_id=shop_id,
-        category_id=category_id,
+        product_id=product_id,
         user_id=current_user.id,
-    )
-
-    category = db.get(Category, category_id)
-
-    return ShopCategoryResponse(
-        shop_id=shop_category.shop_id,
-        category_id=shop_category.category_id,
-        category_name=category.name,
-    )
-
-
-@router.get(
-    "/shops/{shop_id}/categories",
-    response_model=list[ShopCategoryResponse],
-)
-def list_shop_categories_endpoint(
-    shop_id: uuid.UUID,
-    db: Session = Depends(get_db),
-):
-    return list_shop_categories(
-        db=db,
-        shop_id=shop_id,
+        file=file,
+        variant_id=variant_id,
+        is_primary=is_primary,
     )
 
 
 @router.delete(
-    "/shops/{shop_id}/categories/{category_id}",
+    "/shops/{shop_id}/products/{product_id}/images/{image_id}",
     status_code=status.HTTP_200_OK,
 )
-def remove_shop_category_endpoint(
+def delete_product_image_endpoint(
     shop_id: uuid.UUID,
-    category_id: uuid.UUID,
+    product_id: uuid.UUID,
+    image_id: uuid.UUID,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    return remove_shop_category(
+    return delete_product_image(
         db=db,
         shop_id=shop_id,
-        category_id=category_id,
+        product_id=product_id,
+        image_id=image_id,
         user_id=current_user.id,
     )

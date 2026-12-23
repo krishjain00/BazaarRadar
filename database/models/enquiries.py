@@ -55,8 +55,9 @@ class Enquiry(Base):
 
     variant_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("product_variants.id"),
+        ForeignKey("product_variants.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
 
     guest_name: Mapped[str | None] = mapped_column(

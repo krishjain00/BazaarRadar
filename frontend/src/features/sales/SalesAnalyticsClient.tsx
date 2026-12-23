@@ -36,8 +36,11 @@ import type {
   TopSellingProduct,
 } from "./types";
 
-import { getCatalogueProducts } from "@/lib/api/catalogue";
-import { ApiError } from "@/lib/api/client";
+import {
+  fetchShopProducts,
+  type Product,
+  type ProductVariant,
+} from "@/lib/api/catalogue";import { ApiError } from "@/lib/api/client";
 import { getShopInventory } from "@/lib/api/inventory";
 import { isUuid } from "@/lib/api/location";
 import {
@@ -132,7 +135,9 @@ export default function SalesAnalyticsClient() {
 
     Promise.all([
       getShopInventory(activeShopId).catch(() => null),
-      getCatalogueProducts().catch(() => null),
+      fetchShopProducts(activeShopId, { includeInactive: true }).catch(
+        () => null,
+      ),
       getShopSales(activeShopId).catch(() => null),
     ]).then(([inventoryList, catalogueProducts, salesList]) => {
       if (cancelled) return;
@@ -140,14 +145,27 @@ export default function SalesAnalyticsClient() {
       const costByVariant: Record<string, number> = {};
 
       if (inventoryList && inventoryList.length > 0) {
-        const byVariant = new Map(
-          (catalogueProducts ?? [])
-            .filter((p) => p.default_variant?.id)
-            .map((p) => [p.default_variant!.id, p]),
-        );
+        const byVariant = new Map<
+          string,
+          { product: Product; variant: ProductVariant }
+        >();
+        for (const p of catalogueProducts ?? []) {
+          for (const v of p.variants) {
+            byVariant.set(v.id, { product: p, variant: v });
+          }
+        }
 
         const mapped: SaleProductOption[] = inventoryList.map((inv) => {
-          const prod = byVariant.get(inv.variant_id);
+          const match = byVariant.get(inv.variant_id);
+          const prod = match?.product;
+          const variant = match?.variant;
+          const variantSuffix =
+            variant &&
+            variant.variant_label &&
+            variant.variant_label !== "Standard"
+              ? ` (${variant.variant_label})`
+              : "";
+
           const price = Math.round(Number(inv.selling_price ?? 0));
           const cost = Math.round(Number(inv.purchase_price ?? price * 0.8));
           const stock = Math.max(
@@ -159,7 +177,9 @@ export default function SalesAnalyticsClient() {
           return {
             id: inv.variant_id,
             inventoryId: inv.id,
-            name: prod?.name ?? `Item ${inv.variant_id.slice(0, 6)}`,
+            name: prod
+              ? `${prod.name}${variantSuffix}`
+              : `Item ${inv.variant_id.slice(0, 6)}`,
             brand: prod?.brand ?? "Local Store",
             category: "Staples & Grains",
             unitPrice: price > 0 ? price : 1,

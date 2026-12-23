@@ -2,13 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  BookOpen,
   Check,
   CheckCircle2,
   Download,
   MapPin,
+  Package,
   Phone,
-  SlidersHorizontal,
+  ShieldCheck,
   Store,
   Users,
   X,
@@ -16,27 +16,19 @@ import {
 
 import { useAdminWorkspace } from "@/components/admin/AdminShell";
 import {
-  INITIAL_CATALOGUE_MODERATION,
-  INITIAL_LOCALITY_DISTRIBUTION,
-  INITIAL_PENDING_SHOPS,
-  PLATFORM_CATEGORIES,
-  PLATFORM_KPI_BY_RANGE,
-} from "./mockData";
-import type {
-  CatalogueModerationItem,
-  LocalityDistributionItem,
-  PendingShopItem,
-} from "./types";
-
-import {
   getAdminOverview,
   getAdminShops,
   updateShopStatus,
   type AdminOverviewOut,
 } from "@/lib/api/admin";
-import { createCategory, getCategories } from "@/lib/api/catalogue";
 import { ApiError } from "@/lib/api/client";
 import { isUuid } from "@/lib/api/location";
+import {
+  INITIAL_LOCALITY_DISTRIBUTION,
+  INITIAL_PENDING_SHOPS,
+  PLATFORM_KPI_BY_RANGE,
+} from "./mockData";
+import type { LocalityDistributionItem, PendingShopItem } from "./types";
 
 function inferAreaKey(
   addressLine: string,
@@ -60,20 +52,14 @@ export default function AdminDashboardClient() {
   } = useAdminWorkspace();
 
   const [shops, setShops] = useState<PendingShopItem[]>(INITIAL_PENDING_SHOPS);
-  const [skuRequests, setSkuRequests] = useState<CatalogueModerationItem[]>(
-    INITIAL_CATALOGUE_MODERATION,
-  );
   const [localities, setLocalities] = useState<LocalityDistributionItem[]>(
     INITIAL_LOCALITY_DISTRIBUTION,
   );
   const [activeShopsCount, setActiveShopsCount] = useState(128);
   const [liveShopsCount, setLiveShopsCount] = useState(114);
 
-  // Modals & Toast
+  // Review Modal & Toast
   const [reviewShop, setReviewShop] = useState<PendingShopItem | null>(null);
-  const [categoriesModalOpen, setCategoriesModalOpen] = useState(false);
-  const [categories, setCategories] = useState<string[]>(PLATFORM_CATEGORIES);
-  const [newCategoryInput, setNewCategoryInput] = useState("");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [overview, setOverview] = useState<AdminOverviewOut | null>(null);
 
@@ -82,19 +68,17 @@ export default function AdminDashboardClient() {
 
     Promise.all([
       getAdminOverview().catch(() => null),
-      getCategories().catch(() => null),
       getAdminShops().catch(() => null),
-    ]).then(([overviewRes, categoryList, shopList]) => {
+    ]).then(([overviewRes, shopList]) => {
       if (cancelled) return;
+
       if (overviewRes) {
         setOverview(overviewRes);
         setActiveShopsCount(overviewRes.active_shops);
         setLiveShopsCount(overviewRes.total_shops);
         setCatalogueCount(overviewRes.total_products);
       }
-      if (categoryList && categoryList.length > 0) {
-        setCategories(categoryList.map((c) => c.name));
-      }
+
       if (shopList && shopList.length > 0) {
         const mapped: PendingShopItem[] = shopList.map((s) => {
           const upper = s.status.toUpperCase();
@@ -178,20 +162,11 @@ export default function AdminDashboardClient() {
     );
   }, [shops, normalizedQuery]);
 
-  const visibleSkuRequests = useMemo(() => {
-    if (!normalizedQuery) return skuRequests;
-    return skuRequests.filter(
-      (r) =>
-        r.productName.toLowerCase().includes(normalizedQuery) ||
-        r.category.toLowerCase().includes(normalizedQuery) ||
-        r.requestedByShop.toLowerCase().includes(normalizedQuery),
-    );
-  }, [skuRequests, normalizedQuery]);
-
-  const pendingSkuCount = useMemo(
-    () => skuRequests.filter((item) => !item.approved).length,
-    [skuRequests],
-  );
+  const modeBreakdown = useMemo(() => {
+    const intelligence = shops.filter((s) => s.mode === "Intelligence").length;
+    const basic = shops.length - intelligence;
+    return { intelligence, basic, total: shops.length };
+  }, [shops]);
 
   const maxLocalityCount = Math.max(...localities.map((l) => l.shopCount), 1);
 
@@ -251,20 +226,8 @@ export default function AdminDashboardClient() {
     showToast(`${shop.shopName} marked as rejected.`);
   };
 
-  const handleApproveSku = (item: CatalogueModerationItem) => {
-    if (item.approved) return;
-
-    setSkuRequests((prev) =>
-      prev.map((req) =>
-        req.id === item.id ? { ...req, approved: true } : req,
-      ),
-    );
-    setCatalogueCount((c) => c + 1);
-    showToast(`${item.productName} added to Shared Catalogue.`);
-  };
-
   const handleExportReport = () => {
-    const header = "Shop Name,Owner,Locality,Mode,Status,Initial SKUs\n";
+    const header = "Shop Name,Owner,Locality,Mode,Status,Listed SKUs\n";
     const rows = shops
       .map(
         (s) =>
@@ -282,33 +245,6 @@ export default function AdminDashboardClient() {
     link.click();
     URL.revokeObjectURL(url);
     showToast("Platform verification report exported as CSV.");
-  };
-
-  const handleAddCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = newCategoryInput.trim();
-    if (!cleaned) return;
-    if (categories.some((c) => c.toLowerCase() === cleaned.toLowerCase())) {
-      showToast("Category already exists.");
-      return;
-    }
-
-    const slug = cleaned
-      .toLowerCase()
-      .replace(/&/g, "and")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
-
-    try {
-      await createCategory({ name: cleaned, slug, parent_category_id: null });
-      setCategories((prev) => [...prev, cleaned]);
-      setNewCategoryInput("");
-      showToast(`Category "${cleaned}" saved.`);
-    } catch (err) {
-      showToast(
-        err instanceof ApiError ? err.message : "Could not add category.",
-      );
-    }
   };
 
   return (
@@ -356,31 +292,29 @@ export default function AdminDashboardClient() {
             </span>
           </div>
           <p className="mt-3 text-[24px] font-extrabold tracking-[-0.025em] text-[#0c130f]">
-            {overview
-              ? `${overview.total_users.toLocaleString("en-IN")} users`
-              : kpi.usersCount}
+            {pendingApprovalsCount} shops
           </p>
           <p className="mt-1 text-[12.5px] text-[#5c6860]">
-            Awaiting verification
+            Awaiting shop verification
           </p>
         </div>
 
-        {/* Shared Catalogue SKUs */}
+        {/* Merchant Products (Read-Only Stat) */}
         <div className="rounded-[16px] border border-[#e6ede8] bg-white p-5 shadow-[0_2px_10px_rgba(12,62,32,0.03)]">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-[13px] font-semibold text-[#2c3830]">
-              <BookOpen size={16} className="text-[#067134]" />
-              <span>Shared Catalogue SKUs</span>
+              <Package size={16} className="text-[#067134]" />
+              <span>Listed Products</span>
             </div>
             <span className="rounded-md bg-[#e3f5e8] px-2 py-0.5 text-[11px] font-semibold text-[#067134]">
-              {kpi.skuDelta}
+              Self-managed
             </span>
           </div>
           <p className="mt-3 text-[24px] font-extrabold tracking-[-0.025em] text-[#0c130f]">
             {catalogueCount} items
           </p>
           <p className="mt-1 text-[12.5px] text-[#5c6860]">
-            Verified master list
+            Managed directly by shops
           </p>
         </div>
 
@@ -396,7 +330,9 @@ export default function AdminDashboardClient() {
             </span>
           </div>
           <p className="mt-3 text-[24px] font-extrabold tracking-[-0.025em] text-[#0c130f]">
-            {kpi.usersCount}
+            {overview
+              ? overview.total_users.toLocaleString("en-IN")
+              : kpi.usersCount}
           </p>
           <p className="mt-1 text-[12.5px] text-[#5c6860]">
             Customers &amp; Shopkeepers
@@ -415,7 +351,7 @@ export default function AdminDashboardClient() {
           >
             <div className="px-5 pb-4 pt-5 sm:px-6">
               <h2 className="text-[17px] font-bold tracking-[-0.015em] text-[#0d1410]">
-                Pending Shop Verification Queue
+                Shop Verification Queue
               </h2>
               <p className="mt-0.5 text-[13px] text-[#5c6860]">
                 Review newly registered local shops before publishing to
@@ -572,57 +508,41 @@ export default function AdminDashboardClient() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN (4 cols): CATALOGUE MODERATION + PLATFORM HEALTH */}
+        {/* RIGHT COLUMN (4 cols): MERCHANT AUTONOMY + PLATFORM HEALTH */}
         <div className="space-y-6 lg:col-span-4">
-          {/* SHARED CATALOGUE MODERATION */}
+          {/* PARTICIPATION MODE & MERCHANT AUTONOMY */}
           <div
             id="catalogue"
             className="scroll-mt-24 rounded-[18px] border border-[#e6ede8] bg-white p-5 shadow-[0_2px_12px_rgba(12,62,32,0.03)]"
           >
-            <h2 className="text-[16.5px] font-bold tracking-[-0.015em] text-[#0d1410]">
-              Shared Catalogue Moderation ({pendingSkuCount} pending)
-            </h2>
-            <p className="mt-0.5 text-[12.5px] text-[#5c6860]">
-              New SKU requests from shopkeepers
+            <div className="flex items-center gap-2">
+              <ShieldCheck size={18} className="text-[#067134]" />
+              <h2 className="text-[16.5px] font-bold tracking-[-0.015em] text-[#0d1410]">
+                Shop Modes &amp; Autonomy
+              </h2>
+            </div>
+            <p className="mt-1 text-[12.5px] text-[#5c6860]">
+              Shopkeepers directly manage their own categories, products,
+              variants, and photos with zero admin approval bottleneck.
             </p>
 
-            <div className="mt-4 divide-y divide-[#edf1ee]">
-              {visibleSkuRequests.length === 0 ? (
-                <p className="py-6 text-center text-[13px] text-[#5c6860]">
-                  No catalogue requests match &ldquo;{searchQuery}&rdquo;.
-                </p>
-              ) : (
-                visibleSkuRequests.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-[13.5px] font-semibold text-[#0d1410]">
-                        {item.productName}
-                      </p>
-                      <p className="mt-0.5 truncate text-[12px] text-[#66736b]">
-                        {item.category} • {item.requestedByShop}
-                      </p>
-                    </div>
-
-                    {item.approved ? (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#cce7d4] bg-[#e9f6ec] px-3 py-1.5 text-[12px] font-semibold text-[#067134]">
-                        <Check size={13} />
-                        Approved
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleApproveSku(item)}
-                        className="shrink-0 rounded-lg bg-[#067134] px-3.5 py-1.5 text-[12px] font-semibold text-white transition hover:bg-[#055c2a]"
-                      >
-                        Approve
-                      </button>
-                    )}
-                  </div>
-                ))
-              )}
+            <div className="mt-4 space-y-2.5">
+              <div className="flex items-center justify-between rounded-[10px] bg-[#f7faf8] px-3.5 py-2.5 text-[13px]">
+                <span className="font-medium text-[#28342d]">
+                  Intelligence Mode Shops
+                </span>
+                <span className="font-bold text-[#067134]">
+                  {modeBreakdown.intelligence}
+                </span>
+              </div>
+              <div className="flex items-center justify-between rounded-[10px] bg-[#f7faf8] px-3.5 py-2.5 text-[13px]">
+                <span className="font-medium text-[#28342d]">
+                  Basic Mode Shops
+                </span>
+                <span className="font-bold text-[#0d1410]">
+                  {modeBreakdown.basic}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -635,7 +555,7 @@ export default function AdminDashboardClient() {
               Platform Health &amp; Quick Actions
             </h2>
             <p className="mt-0.5 text-[12.5px] text-[#5c6860]">
-              Real-time system health and management tools
+              Real-time system health and verification exports
             </p>
 
             <div className="mt-4 space-y-2.5">
@@ -666,23 +586,14 @@ export default function AdminDashboardClient() {
               </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-2.5">
+            <div className="mt-4">
               <button
                 type="button"
                 onClick={handleExportReport}
-                className="inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-[#dce4de] bg-white px-3 py-2 text-[12.5px] font-semibold text-[#1c2620] transition hover:border-[#067134] hover:text-[#067134]"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-[10px] border border-[#dce4de] bg-white px-3 py-2 text-[12.5px] font-semibold text-[#1c2620] transition hover:border-[#067134] hover:text-[#067134]"
               >
                 <Download size={14} />
-                Export Report
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCategoriesModalOpen(true)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-[10px] border border-[#dce4de] bg-white px-3 py-2 text-[12.5px] font-semibold text-[#1c2620] transition hover:border-[#067134] hover:text-[#067134]"
-              >
-                <SlidersHorizontal size={14} />
-                Manage Categories
+                Export Verification Report
               </button>
             </div>
           </div>
@@ -727,7 +638,7 @@ export default function AdminDashboardClient() {
                   {reviewShop.mode} Mode
                 </span>
                 <span className="rounded-full bg-[#eff2f0] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#4f5c54]">
-                  {reviewShop.initialCatalogCount} initial SKUs
+                  {reviewShop.initialCatalogCount} listed SKUs
                 </span>
               </div>
             </div>
@@ -760,54 +671,6 @@ export default function AdminDashboardClient() {
                 </button>
               )}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* MANAGE CATEGORIES MODAL */}
-      {categoriesModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]">
-          <div className="w-full max-w-[440px] rounded-[20px] border border-[#e6ede8] bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-[18px] font-bold text-[#0d1410]">
-                Manage Platform Categories
-              </h3>
-              <button
-                type="button"
-                onClick={() => setCategoriesModalOpen(false)}
-                aria-label="Close modal"
-                className="rounded-lg p-1 text-[#556259] hover:bg-[#f4f8f5]"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="mt-4 flex flex-wrap gap-2">
-              {categories.map((cat) => (
-                <span
-                  key={cat}
-                  className="rounded-full border border-[#d6e0d9] bg-[#f7faf8] px-3 py-1 text-[12.5px] font-semibold text-[#1c2620]"
-                >
-                  {cat}
-                </span>
-              ))}
-            </div>
-
-            <form onSubmit={handleAddCategory} className="mt-5 flex gap-2">
-              <input
-                type="text"
-                value={newCategoryInput}
-                onChange={(e) => setNewCategoryInput(e.target.value)}
-                placeholder="Add new category (e.g., Bakery)"
-                className="h-[40px] flex-1 rounded-[10px] border border-[#dce4de] px-3 text-[13.5px] text-[#101813] outline-none focus:border-[#067134]"
-              />
-              <button
-                type="submit"
-                className="rounded-[10px] bg-[#067134] px-4 text-[13px] font-semibold text-white hover:bg-[#055c2a]"
-              >
-                Add
-              </button>
-            </form>
           </div>
         </div>
       )}

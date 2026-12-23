@@ -23,7 +23,12 @@ import {
   buildUpsertFromRaw,
   mapCategoryToUi,
 } from "@/features/shops/liveHelpers";
-import { getCatalogueProducts, getCategories } from "@/lib/api/catalogue";
+import {
+  fetchShopCategories,
+  fetchShopProducts,
+  type Product,
+  type ProductVariant,
+} from "@/lib/api/catalogue";
 import { ApiError } from "@/lib/api/client";
 import {
   adjustStock,
@@ -120,8 +125,10 @@ export default function InventoryClient() {
 
     Promise.all([
       getShopInventory(activeShopId),
-      getCatalogueProducts().catch(() => []),
-      getCategories().catch(() => []),
+      fetchShopProducts(activeShopId, { includeInactive: true }).catch(
+        () => [],
+      ),
+      fetchShopCategories(activeShopId, true).catch(() => []),
     ])
       .then(([inventoryList, catalogueProducts, categories]) => {
         if (cancelled || inventoryList.length === 0) return;
@@ -130,24 +137,41 @@ export default function InventoryClient() {
         for (const inv of inventoryList) rawMap.set(inv.id, inv);
         rawInventoryRef.current = rawMap;
 
-        const byVariant = new Map(
-          catalogueProducts
-            .filter((p) => p.default_variant?.id)
-            .map((p) => [p.default_variant!.id, p]),
-        );
+        const byVariant = new Map<
+          string,
+          { product: Product; variant: ProductVariant }
+        >();
+        for (const p of catalogueProducts) {
+          for (const v of p.variants) {
+            byVariant.set(v.id, { product: p, variant: v });
+          }
+        }
         const catById = new Map(categories.map((c) => [c.id, c]));
 
         const mapped: InventoryItem[] = inventoryList.map((inv) => {
-          const prod = byVariant.get(inv.variant_id);
-          const cat = prod ? catById.get(prod.category_id) : undefined;
+          const match = byVariant.get(inv.variant_id);
+          const prod = match?.product;
+          const variant = match?.variant;
+          const cat = prod?.category_id
+            ? catById.get(prod.category_id)
+            : undefined;
+          const variantSuffix =
+            variant &&
+            variant.variant_label &&
+            variant.variant_label !== "Standard"
+              ? ` (${variant.variant_label})`
+              : "";
+
           return {
             id: inv.id,
-            sku:
-              prod?.default_variant?.sku ??
-              inv.variant_id.slice(0, 8).toUpperCase(),
-            name: prod?.name ?? `Item ${inv.variant_id.slice(0, 6)}`,
+            sku: variant?.sku ?? inv.variant_id.slice(0, 8).toUpperCase(),
+            name: prod
+              ? `${prod.name}${variantSuffix}`
+              : `Item ${inv.variant_id.slice(0, 6)}`,
             brand: prod?.brand ?? "Local Brand",
-            category: mapCategoryToUi(cat?.name),
+            category: mapCategoryToUi(
+              prod?.category_name ?? cat?.name ?? undefined,
+            ),
             currentStock: Math.max(
               0,
               Math.floor(Number(inv.stock_quantity ?? 0)),

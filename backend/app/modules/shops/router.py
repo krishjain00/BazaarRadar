@@ -67,6 +67,7 @@ def nearby_shops_endpoint(
     lng: float = Query(..., ge=-180, le=180),
     radius_km: float = Query(default=5.0, gt=0, le=100),
     city: str | None = Query(default=None),
+    business_type: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
     results = get_nearby_shops(
@@ -75,6 +76,7 @@ def nearby_shops_endpoint(
         longitude=lng,
         radius_km=radius_km,
         city=city,
+        business_type=business_type,
     )
 
     return [

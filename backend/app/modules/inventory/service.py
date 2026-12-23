@@ -1,10 +1,11 @@
 import uuid
+
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.modules.inventory.schemas import InventoryUpsert, StockAdjustRequest
-from database.models.catalogue import ProductVariant, ShopProductListing
+from database.models.catalogue import Product, ProductVariant
 from database.models.inventory import Inventory, InventoryEvent
 from database.models.shops import Shop, ShopMember
 
@@ -52,29 +53,25 @@ def upsert_inventory(
             detail="Only shop owners and managers can manage inventory prices",
         )
 
-    variant = db.get(ProductVariant, payload.variant_id)
+    # Verify variant exists and belongs to this shop's own product
+    variant = db.scalar(
+        select(ProductVariant)
+        .join(Product, Product.id == ProductVariant.product_id)
+        .where(
+            ProductVariant.id == payload.variant_id,
+            Product.shop_id == payload.shop_id,
+            Product.deleted_at.is_(None),
+            ProductVariant.deleted_at.is_(None),
+        )
+    )
     if not variant:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Product variant not found",
+            detail="Product variant not found for this shop",
         )
 
-    listing = db.scalar(
-        select(ShopProductListing).where(
-            ShopProductListing.shop_id == payload.shop_id,
-            ShopProductListing.variant_id == payload.variant_id,
-        )
-    )
-    if not listing:
-        listing = ShopProductListing(
-            shop_id=payload.shop_id,
-            variant_id=payload.variant_id,
-            is_public=payload.is_public,
-        )
-        db.add(listing)
-        db.flush()
-    else:
-        listing.is_public = payload.is_public
+    # Keep catalogue variant price in sync with inventory selling price
+    variant.price = payload.selling_price
 
     inv = db.scalar(
         select(Inventory).where(
@@ -205,20 +202,22 @@ def list_shop_inventory(
     shop_id: uuid.UUID,
     user_id: uuid.UUID,
 ) -> tuple[list[Inventory], bool]:
-
     shop_role = get_shop_role(db, shop_id, user_id)
 
     stmt = (
         select(Inventory)
+        .join(ProductVariant, ProductVariant.id == Inventory.variant_id)
+        .join(Product, Product.id == ProductVariant.product_id)
         .where(
             Inventory.shop_id == shop_id,
             Inventory.is_active.is_(True),
+            Product.deleted_at.is_(None),
+            ProductVariant.deleted_at.is_(None),
         )
         .order_by(Inventory.updated_at.desc())
     )
 
     inventory_items = list(db.scalars(stmt).all())
-
     can_view_purchase_price = shop_role in ("OWNER", "MANAGER")
 
     return inventory_items, can_view_purchase_price

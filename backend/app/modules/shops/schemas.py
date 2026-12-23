@@ -4,9 +4,22 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+BusinessType = Literal[
+    "clothing",
+    "groceries",
+    "electronics",
+    "footwear",
+    "bakery",
+    "pharmacy",
+    "home_decor",
+    "stationery",
+    "general",
+]
+
 
 class ShopCreate(BaseModel):
     name: str = Field(..., min_length=2, max_length=150)
+    business_type: BusinessType = "general"
     description: str | None = None
     phone: str = Field(..., min_length=6, max_length=15)
     whatsapp_number: str | None = Field(default=None, max_length=15)
@@ -23,6 +36,13 @@ class ShopCreate(BaseModel):
     show_products: bool = False
     show_prices: bool = False
     show_stock_status: bool = False
+
+    @field_validator("business_type", mode="before")
+    @classmethod
+    def normalize_business_type(cls, value: str | None) -> str:
+        if not value:
+            return "general"
+        return str(value).strip().lower()
 
     @field_validator("name", "phone", "address_line", "city", "state")
     @classmethod
@@ -44,6 +64,7 @@ class ShopCreate(BaseModel):
 class ShopResponse(BaseModel):
     id: uuid.UUID
     name: str
+    business_type: str = "general"
     description: str | None
     phone: str
     whatsapp_number: str | None
@@ -62,7 +83,8 @@ class ShopResponse(BaseModel):
 
 class NearbyShopResponse(ShopResponse):
     distance_meters: float
-    
+
+
 class MyShopResponse(ShopResponse):
     shop_role: str
     joined_at: datetime
@@ -81,9 +103,11 @@ class ShopMemberResponse(BaseModel):
     joined_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
-    
+
+
 class ShopUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=150)
+    business_type: BusinessType | None = None
     description: str | None = None
     phone: str | None = Field(default=None, min_length=6, max_length=15)
     whatsapp_number: str | None = Field(default=None, max_length=15)
@@ -95,6 +119,14 @@ class ShopUpdate(BaseModel):
     show_products: bool | None = None
     show_prices: bool | None = None
     show_stock_status: bool | None = None
+
+    @field_validator("business_type", mode="before")
+    @classmethod
+    def normalize_optional_business_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = str(value).strip().lower()
+        return cleaned or None
 
     @field_validator("name", "phone", "address_line", "city", "state")
     @classmethod

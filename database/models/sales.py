@@ -53,10 +53,21 @@ class SalesRecord(Base):
         nullable=False,
     )
 
-    variant_id: Mapped[uuid.UUID] = mapped_column(
+    variant_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("product_variants.id"),
-        nullable=False,
+        ForeignKey("product_variants.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    
+    product_name_snapshot: Mapped[str | None] = mapped_column(
+        String(200),
+        nullable=True,
+    )
+
+    variant_label_snapshot: Mapped[str | None] = mapped_column(
+        String(150),
+        nullable=True,
     )
 
     quantity_sold: Mapped[float] = mapped_column(

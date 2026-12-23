@@ -5,9 +5,9 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.modules.inventory.service import get_shop_role
 from app.modules.sales.schemas import SaleCreate, SaleItemOut, SaleOut, SaleRecordOut
 from database.models.catalogue import Product, ProductVariant
-from app.modules.inventory.service import get_shop_role
 from database.models.inventory import Inventory, InventoryEvent
 from database.models.sales import SalesRecord
 from database.models.users import User
@@ -18,13 +18,8 @@ def create_sale(
     payload: SaleCreate,
     current_user: User,
 ) -> SaleOut:
-
     # 1. Verify shop membership and role
-    shop_role = get_shop_role(
-        db,
-        payload.shop_id,
-        current_user.id,
-    )
+    shop_role = get_shop_role(db, payload.shop_id, current_user.id)
 
     if shop_role not in ("OWNER", "MANAGER", "STAFF"):
         raise HTTPException(
@@ -61,6 +56,15 @@ def create_sale(
             detail="One or more inventory items were not found for this shop",
         )
 
+    # Load product & variant labels for sale snapshots
+    variant_ids = [inv.variant_id for inv in inventory_items]
+    meta_rows = db.execute(
+        select(ProductVariant.id, Product.name, ProductVariant.variant_label)
+        .join(Product, Product.id == ProductVariant.product_id)
+        .where(ProductVariant.id.in_(variant_ids))
+    ).all()
+    meta_map = {vid: (pname, vlabel) for vid, pname, vlabel in meta_rows}
+
     # 4. Validate all items before changing stock
     prepared_items = []
 
@@ -95,12 +99,14 @@ def create_sale(
 
     try:
         for inv, qty, unit_price, prev_stock, new_stock, line_total in prepared_items:
-
             inv.stock_quantity = new_stock
+            prod_name, var_label = meta_map.get(inv.variant_id, (None, None))
 
             sale_record = SalesRecord(
                 shop_id=payload.shop_id,
                 variant_id=inv.variant_id,
+                product_name_snapshot=prod_name,
+                variant_label_snapshot=var_label,
                 quantity_sold=qty,
                 unit_selling_price=unit_price,
                 source="MANUAL",
@@ -148,17 +154,14 @@ def create_sale(
         items=sale_items_out,
     )
 
+
 def list_shop_sales(
     db: Session,
     shop_id: uuid.UUID,
     current_user: User,
     limit: int = 100,
 ) -> list[SaleRecordOut]:
-    shop_role = get_shop_role(
-        db,
-        shop_id,
-        current_user.id,
-    )
+    shop_role = get_shop_role(db, shop_id, current_user.id)
 
     if shop_role not in ("OWNER", "MANAGER", "STAFF"):
         raise HTTPException(
@@ -173,7 +176,7 @@ def list_shop_sales(
             SalesRecord,
             Product.name.label("product_name"),
             Product.brand.label("brand"),
-            ProductVariant.variant_name.label("variant_name"),
+            ProductVariant.variant_label.label("variant_label"),
         )
         .outerjoin(ProductVariant, ProductVariant.id == SalesRecord.variant_id)
         .outerjoin(Product, Product.id == ProductVariant.product_id)
@@ -185,19 +188,22 @@ def list_shop_sales(
     rows = db.execute(stmt).all()
     results: list[SaleRecordOut] = []
 
-    for record, product_name, brand, variant_name in rows:
+    for record, product_name, brand, variant_label in rows:
         qty = float(record.quantity_sold)
         unit_price = float(record.unit_selling_price)
         sold_at = record.sold_at or record.created_at or datetime.now(timezone.utc)
+        resolved_product_name = product_name or record.product_name_snapshot
+        resolved_variant_label = variant_label or record.variant_label_snapshot
 
         results.append(
             SaleRecordOut(
                 id=record.id,
                 shop_id=record.shop_id,
                 variant_id=record.variant_id,
-                product_name=product_name,
+                product_name=resolved_product_name,
                 brand=brand,
-                variant_name=variant_name,
+                variant_label=resolved_variant_label,
+                variant_name=resolved_variant_label,
                 quantity_sold=qty,
                 unit_selling_price=unit_price,
                 line_total=round(qty * unit_price, 2),

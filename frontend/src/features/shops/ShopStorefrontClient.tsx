@@ -28,7 +28,29 @@ import type { TopCategoryChip } from "@/features/discovery/types";
 import { getAuthSession } from "@/lib/auth/session";
 import type { ShopProductSort, ShopStorefrontView } from "./storefrontTypes";
 
-const CATEGORY_TABS: TopCategoryChip[] = [
+export interface StorefrontCategoryTab {
+  id: string;
+  name: string;
+  count: number;
+}
+
+export interface StorefrontVariantChip {
+  id: string;
+  label: string;
+  price: number;
+  mrp: number | null;
+  inStock: boolean;
+}
+
+export interface StorefrontProductMeta {
+  categoryId: string | null;
+  categoryName: string | null;
+  maxPrice: number;
+  totalStock: number;
+  variants: StorefrontVariantChip[];
+}
+
+const LEGACY_CATEGORY_TABS: TopCategoryChip[] = [
   "All",
   "Groceries",
   "Dairy",
@@ -39,11 +61,17 @@ const CATEGORY_TABS: TopCategoryChip[] = [
 
 export default function ShopStorefrontClient({
   shop,
+  customCategories,
+  productMeta,
 }: {
   shop: ShopStorefrontView;
+  customCategories?: StorefrontCategoryTab[];
+  productMeta?: Record<string, StorefrontProductMeta>;
 }) {
+  const isLiveShopCatalogue = Boolean(productMeta);
+
   const [searchTerm, setSearchTerm] = useState("");
-  const [activeCategory, setActiveCategory] = useState<TopCategoryChip>("All");
+  const [activeCategory, setActiveCategory] = useState<string>("ALL");
   const [inStockOnly, setInStockOnly] = useState(false);
   const [sortBy, setSortBy] = useState<ShopProductSort>("price_asc");
 
@@ -122,24 +150,53 @@ export default function ShopStorefrontClient({
     }
   };
 
+  const uncategorizedCount = useMemo(() => {
+    if (!productMeta) return 0;
+    return shop.products.filter((p) => !productMeta[p.productId]?.categoryId)
+      .length;
+  }, [shop.products, productMeta]);
+
   const filteredProducts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
 
     const list = shop.products.filter((item) => {
-      if (activeCategory !== "All" && item.chipCategory !== activeCategory) {
+      const meta = productMeta?.[item.productId];
+
+      if (isLiveShopCatalogue) {
+        if (activeCategory === "UNCATEGORIZED" && meta?.categoryId !== null) {
+          return false;
+        }
+        if (
+          activeCategory !== "ALL" &&
+          activeCategory !== "UNCATEGORIZED" &&
+          meta?.categoryId !== activeCategory
+        ) {
+          return false;
+        }
+      } else if (
+        activeCategory !== "ALL" &&
+        item.chipCategory !== activeCategory
+      ) {
         return false;
       }
 
-      if (inStockOnly && item.availability !== "in_stock") {
-        return false;
+      if (inStockOnly) {
+        const hasStock = meta
+          ? meta.totalStock > 0
+          : item.availability === "in_stock";
+        if (!hasStock) return false;
       }
 
       if (q) {
+        const variantMatch = meta?.variants.some((v) =>
+          v.label.toLowerCase().includes(q),
+        );
         const matches =
           item.name.toLowerCase().includes(q) ||
           item.brand.toLowerCase().includes(q) ||
           item.sidebarCategory.toLowerCase().includes(q) ||
-          item.chipCategory.toLowerCase().includes(q);
+          (meta?.categoryName ?? "").toLowerCase().includes(q) ||
+          Boolean(variantMatch);
         if (!matches) return false;
       }
 
@@ -151,7 +208,15 @@ export default function ShopStorefrontClient({
       if (sortBy === "price_desc") return b.price - a.price;
       return a.name.localeCompare(b.name);
     });
-  }, [shop.products, activeCategory, inStockOnly, searchTerm, sortBy]);
+  }, [
+    shop.products,
+    productMeta,
+    isLiveShopCatalogue,
+    activeCategory,
+    inStockOnly,
+    searchTerm,
+    sortBy,
+  ]);
 
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
     `${shop.name}, ${shop.address}, ${shop.area}`,
@@ -321,33 +386,84 @@ export default function ShopStorefrontClient({
                 type="search"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search items in this shop..."
+                placeholder="Search items, brands, or sizes (S, L, XL)..."
                 className="w-full min-w-0 bg-transparent text-[13.5px] text-[#101813] outline-none placeholder:text-[#7a877f]"
               />
             </div>
           </div>
 
-          {/* CATEGORY CHIPS & SORT BAR */}
+          {/* ZOMATO-STYLE SHOP CATEGORY TABS & SORT BAR */}
           <div className="mt-4 flex flex-col justify-between gap-3 rounded-[16px] border border-[#e3ece6] bg-white p-3.5 shadow-[0_2px_10px_rgba(12,62,32,0.03)] lg:flex-row lg:items-center">
             <div className="flex flex-wrap items-center gap-2">
-              {CATEGORY_TABS.map((cat) => {
-                const active = activeCategory === cat;
-                const label = cat === "All" ? `All (${shop.listedCount})` : cat;
-                return (
+              {isLiveShopCatalogue ? (
+                <>
                   <button
-                    key={cat}
                     type="button"
-                    onClick={() => setActiveCategory(cat)}
+                    onClick={() => setActiveCategory("ALL")}
                     className={`rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition ${
-                      active
+                      activeCategory === "ALL"
                         ? "bg-[#067134] text-white"
                         : "border border-[#dce4de] bg-white text-[#28342d] hover:border-[#067134] hover:text-[#067134]"
                     }`}
                   >
-                    {label}
+                    All ({shop.listedCount})
                   </button>
-                );
-              })}
+
+                  {(customCategories ?? []).map((cat) => {
+                    const active = activeCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setActiveCategory(cat.id)}
+                        className={`rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition ${
+                          active
+                            ? "bg-[#067134] text-white"
+                            : "border border-[#dce4de] bg-white text-[#28342d] hover:border-[#067134] hover:text-[#067134]"
+                        }`}
+                      >
+                        {cat.name} ({cat.count})
+                      </button>
+                    );
+                  })}
+
+                  {uncategorizedCount > 0 &&
+                    (customCategories ?? []).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveCategory("UNCATEGORIZED")}
+                        className={`rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition ${
+                          activeCategory === "UNCATEGORIZED"
+                            ? "bg-[#067134] text-white"
+                            : "border border-[#dce4de] bg-white text-[#28342d] hover:border-[#067134] hover:text-[#067134]"
+                        }`}
+                      >
+                        Other ({uncategorizedCount})
+                      </button>
+                    )}
+                </>
+              ) : (
+                LEGACY_CATEGORY_TABS.map((cat) => {
+                  const key = cat === "All" ? "ALL" : cat;
+                  const active = activeCategory === key;
+                  const label =
+                    cat === "All" ? `All (${shop.listedCount})` : cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setActiveCategory(key)}
+                      className={`rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition ${
+                        active
+                          ? "bg-[#067134] text-white"
+                          : "border border-[#dce4de] bg-white text-[#28342d] hover:border-[#067134] hover:text-[#067134]"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
@@ -366,9 +482,7 @@ export default function ShopStorefrontClient({
               <div className="relative">
                 <select
                   value={sortBy}
-                  onChange={(e) =>
-                    setSortBy(e.target.value as ShopProductSort)
-                  }
+                  onChange={(e) => setSortBy(e.target.value as ShopProductSort)}
                   aria-label="Sort shop products"
                   className="cursor-pointer appearance-none rounded-[10px] border border-[#dce4de] bg-white py-1.5 pl-3.5 pr-8 text-[13px] font-medium text-[#1c2620] outline-none focus:border-[#067134]"
                 >
@@ -397,7 +511,7 @@ export default function ShopStorefrontClient({
                 type="button"
                 onClick={() => {
                   setSearchTerm("");
-                  setActiveCategory("All");
+                  setActiveCategory("ALL");
                   setInStockOnly(false);
                 }}
                 className="mt-4 rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white hover:bg-[#055c2a]"
@@ -408,7 +522,17 @@ export default function ShopStorefrontClient({
           ) : (
             <div className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {filteredProducts.map((item) => {
-                const isInStock = item.availability === "in_stock";
+                const meta = productMeta?.[item.productId];
+                const isOutOfStock = meta ? meta.totalStock <= 0 : false;
+                const isInStock = meta
+                  ? meta.totalStock > 5
+                  : item.availability === "in_stock";
+                const hasPriceRange =
+                  meta != null && meta.maxPrice > item.price;
+                const nonDefaultVariants =
+                  meta?.variants.filter(
+                    (v) => v.label && v.label !== "Standard",
+                  ) ?? [];
 
                 return (
                   <article
@@ -416,22 +540,28 @@ export default function ShopStorefrontClient({
                     className="group flex flex-col overflow-hidden rounded-[18px] border border-[#e3ece6] bg-white shadow-[0_3px_14px_rgba(12,62,32,0.04)] transition duration-200 hover:-translate-y-0.5 hover:border-[#c8dfd0] hover:shadow-[0_10px_24px_rgba(12,62,32,0.08)]"
                   >
                     {/* Visual Area */}
-                    <div className="relative flex h-[196px] items-center justify-center bg-[#f6f1e6] p-5">
+                    <div className="relative flex h-[210px] items-center justify-center overflow-hidden bg-[#f6f1e6]">
                       <span
-                        className={`absolute left-3.5 top-3.5 rounded-md px-2.5 py-1 text-[11.5px] font-semibold ${
-                          isInStock
-                            ? "bg-[#e1f5e6] text-[#067134]"
-                            : "bg-[#fef3d6] text-[#9a6310]"
+                        className={`absolute left-3.5 top-3.5 z-10 rounded-md px-2.5 py-1 text-[11.5px] font-semibold ${
+                          isOutOfStock
+                            ? "bg-[#fde8e8] text-[#b42318]"
+                            : isInStock
+                              ? "bg-[#e1f5e6] text-[#067134]"
+                              : "bg-[#fef3d6] text-[#9a6310]"
                         }`}
                       >
-                        {isInStock ? "In stock" : "Low stock"}
+                        {isOutOfStock
+                          ? "Out of stock"
+                          : isInStock
+                            ? "In stock"
+                            : "Low stock"}
                       </span>
 
                       {item.imageUrl ? (
                         <img
                           src={item.imageUrl}
                           alt={item.name}
-                          className="h-36 w-36 object-contain transition duration-200 group-hover:scale-105"
+                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                         />
                       ) : (
                         <div className="flex h-[138px] w-[108px] flex-col items-center justify-between rounded-xl border border-black/10 bg-white p-3 shadow-[0_8px_18px_rgba(0,0,0,0.08)] transition duration-200 group-hover:scale-[1.03]">
@@ -474,19 +604,44 @@ export default function ShopStorefrontClient({
                       </h3>
 
                       <p className="mt-1 text-[12.5px] text-[#5c6860]">
-                        {item.brand} • {item.sidebarCategory}
+                        {item.brand} • {meta?.categoryName ?? item.sidebarCategory}
                       </p>
+
+                      {/* Variant / Size Pills */}
+                      {nonDefaultVariants.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {nonDefaultVariants.slice(0, 4).map((v) => (
+                            <span
+                              key={v.id}
+                              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                v.inStock
+                                  ? "border-[#dce4de] bg-[#f8fbf9] text-[#1c2620]"
+                                  : "border-[#edf1ee] bg-[#f5f6f5] text-[#8d9991] line-through"
+                              }`}
+                            >
+                              {v.label}
+                            </span>
+                          ))}
+                          {nonDefaultVariants.length > 4 && (
+                            <span className="rounded-md bg-[#e3f5e8] px-2 py-0.5 text-[11px] font-semibold text-[#067134]">
+                              +{nonDefaultVariants.length - 4} more
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       <div className="mt-2.5 flex flex-wrap items-center gap-2">
                         <span className="text-[17px] font-extrabold text-[#0c130f]">
-                          ₹{item.price}
+                          {hasPriceRange
+                            ? `₹${item.price.toLocaleString("en-IN")} – ₹${meta!.maxPrice.toLocaleString("en-IN")}`
+                            : `₹${item.price.toLocaleString("en-IN")}`}
                         </span>
-                        {item.mrp > item.price && (
+                        {!hasPriceRange && item.mrp > item.price && (
                           <span className="text-[12.5px] text-[#6d7a72] line-through">
-                            MRP ₹{item.mrp}
+                            MRP ₹{item.mrp.toLocaleString("en-IN")}
                           </span>
                         )}
-                        {item.isBestLocalPrice && (
+                        {!isLiveShopCatalogue && item.isBestLocalPrice && (
                           <span className="rounded-md bg-[#e1f5e6] px-2 py-0.5 text-[11px] font-semibold text-[#067134]">
                             Best local price
                           </span>
@@ -498,7 +653,11 @@ export default function ShopStorefrontClient({
                           href={`/products/${item.productId}`}
                           className="inline-flex w-full items-center justify-center gap-2 rounded-[10px] border border-[#067134] bg-white px-4 py-2.5 text-[13.5px] font-semibold text-[#067134] transition hover:bg-[#067134] hover:text-white"
                         >
-                          Compare prices
+                          {nonDefaultVariants.length > 0
+                            ? "Select variant & enquire"
+                            : isLiveShopCatalogue
+                              ? "View details"
+                              : "Compare prices"}
                           <ArrowRight size={15} strokeWidth={2.2} />
                         </Link>
                       </div>
@@ -586,10 +745,7 @@ export default function ShopStorefrontClient({
                     htmlFor="shop-enquiry-phone"
                     className="mb-1 block text-[12.5px] font-semibold text-[#1c2620]"
                   >
-                    Phone{" "}
-                    <span className="font-normal text-[#6d7a72]">
-                      (optional)
-                    </span>
+                    Phone
                   </label>
                   <input
                     id="shop-enquiry-phone"
@@ -638,10 +794,11 @@ export default function ShopStorefrontClient({
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white hover:bg-[#055c2a]"
+                  disabled={isSendingEnquiry}
+                  className="inline-flex items-center gap-1.5 rounded-[10px] bg-[#067134] px-5 py-2 text-[13.5px] font-semibold text-white hover:bg-[#055c2a] disabled:opacity-60"
                 >
                   <Send size={14} />
-                  Send Enquiry
+                  {isSendingEnquiry ? "Sending..." : "Send Enquiry"}
                 </button>
               </div>
             </form>

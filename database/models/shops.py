@@ -49,6 +49,14 @@ class Shop(Base):
 
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    
+    business_type: Mapped[str] = mapped_column(
+        String(80),
+        nullable=False,
+        default="general",
+        server_default=text("'general'"),
+        index=True,
+    )
 
     phone: Mapped[str] = mapped_column(String(15), nullable=False)
     whatsapp_number: Mapped[str | None] = mapped_column(

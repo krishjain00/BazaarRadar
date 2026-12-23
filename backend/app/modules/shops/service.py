@@ -33,6 +33,7 @@ def create_shop(
         shop = Shop(
             created_by_user_id=user_id,
             name=payload.name,
+            business_type=payload.business_type,
             description=payload.description,
             phone=payload.phone,
             whatsapp_number=payload.whatsapp_number,
@@ -77,6 +78,7 @@ def get_nearby_shops(
     longitude: float,
     radius_km: float = 5.0,
     city: str | None = None,
+    business_type :str|None = None,
 ) -> list[tuple[Shop, float]]:
 
     origin = _point_geography(latitude, longitude)
@@ -103,7 +105,10 @@ def get_nearby_shops(
         stmt = stmt.where(
             func.lower(Shop.city) == city.strip().lower()
         )
-
+    if business_type and business_type.strip():
+        stmt = stmt.where(
+            func.lower(Shop.business_type) == business_type.strip().lower()
+        )
     stmt = stmt.order_by(distance_expr.asc())
 
     rows = db.execute(stmt).all()
@@ -216,14 +221,15 @@ def get_user_shops(
 
 _NON_NULLABLE_SHOP_FIELDS = {
     "name",
+    "business_type",
     "phone",
     "address_line",
     "city",
     "state",
     "participation_mode",
     "show_products",
-    "show_prices",
     "show_stock_status",
+    "show_prices",
 }
 
 
