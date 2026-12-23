@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from database.models.shops import Shop, ShopMember
 from database.models.users import User
 
-from app.modules.shops.schemas import ShopCreate, ShopMemberAddRequest
+from app.modules.shops.schemas import ShopCreate, ShopMemberAddRequest, ShopUpdate
 
 
 def _point_geography(latitude: float, longitude: float):
@@ -195,6 +195,74 @@ def add_shop_member(
             status_code=409,
             detail="User is already a shop member",
         )
+
+    except Exception:
+        db.rollback()
+        raise
+    
+def get_user_shops(
+    db: Session,
+    user_id: uuid.UUID,
+) -> list[tuple[Shop, ShopMember]]:
+    stmt = (
+        select(Shop, ShopMember)
+        .join(ShopMember, ShopMember.shop_id == Shop.id)
+        .where(ShopMember.user_id == user_id)
+        .order_by(ShopMember.joined_at.desc())
+    )
+
+    rows = db.execute(stmt).all()
+    return [(row[0], row[1]) for row in rows]
+
+_NON_NULLABLE_SHOP_FIELDS = {
+    "name",
+    "phone",
+    "address_line",
+    "city",
+    "state",
+    "participation_mode",
+    "show_products",
+    "show_prices",
+    "show_stock_status",
+}
+
+
+def update_shop(
+    db: Session,
+    shop_id: uuid.UUID,
+    payload: ShopUpdate,
+    current_user_id: uuid.UUID,
+) -> Shop:
+    try:
+        shop = db.get(Shop, shop_id)
+        if not shop:
+            raise HTTPException(
+                status_code=404,
+                detail="Shop not found",
+            )
+
+        member = db.scalar(
+            select(ShopMember).where(
+                ShopMember.shop_id == shop_id,
+                ShopMember.user_id == current_user_id,
+                ShopMember.shop_role.in_(("OWNER", "MANAGER")),
+            )
+        )
+        if not member:
+            raise HTTPException(
+                status_code=403,
+                detail="Only shop owners and managers can update shop settings",
+            )
+
+        updates = payload.model_dump(exclude_unset=True)
+        for field, value in updates.items():
+            if value is None and field in _NON_NULLABLE_SHOP_FIELDS:
+                continue
+            setattr(shop, field, value)
+
+        db.commit()
+        db.refresh(shop)
+        return shop
 
     except Exception:
         db.rollback()

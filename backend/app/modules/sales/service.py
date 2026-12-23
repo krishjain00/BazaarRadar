@@ -2,10 +2,11 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.modules.sales.schemas import SaleCreate, SaleItemOut, SaleOut
+from app.modules.sales.schemas import SaleCreate, SaleItemOut, SaleOut, SaleRecordOut
+from database.models.catalogue import Product, ProductVariant
 from app.modules.inventory.service import get_shop_role
 from database.models.inventory import Inventory, InventoryEvent
 from database.models.sales import SalesRecord
@@ -146,3 +147,64 @@ def create_sale(
         total_amount=total_amount,
         items=sale_items_out,
     )
+
+def list_shop_sales(
+    db: Session,
+    shop_id: uuid.UUID,
+    current_user: User,
+    limit: int = 100,
+) -> list[SaleRecordOut]:
+    shop_role = get_shop_role(
+        db,
+        shop_id,
+        current_user.id,
+    )
+
+    if shop_role not in ("OWNER", "MANAGER", "STAFF"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not allowed to view sales for this shop",
+        )
+
+    sort_ts = func.coalesce(SalesRecord.sold_at, SalesRecord.created_at)
+
+    stmt = (
+        select(
+            SalesRecord,
+            Product.name.label("product_name"),
+            Product.brand.label("brand"),
+            ProductVariant.variant_name.label("variant_name"),
+        )
+        .outerjoin(ProductVariant, ProductVariant.id == SalesRecord.variant_id)
+        .outerjoin(Product, Product.id == ProductVariant.product_id)
+        .where(SalesRecord.shop_id == shop_id)
+        .order_by(sort_ts.desc(), SalesRecord.id.desc())
+        .limit(limit)
+    )
+
+    rows = db.execute(stmt).all()
+    results: list[SaleRecordOut] = []
+
+    for record, product_name, brand, variant_name in rows:
+        qty = float(record.quantity_sold)
+        unit_price = float(record.unit_selling_price)
+        sold_at = record.sold_at or record.created_at or datetime.now(timezone.utc)
+
+        results.append(
+            SaleRecordOut(
+                id=record.id,
+                shop_id=record.shop_id,
+                variant_id=record.variant_id,
+                product_name=product_name,
+                brand=brand,
+                variant_name=variant_name,
+                quantity_sold=qty,
+                unit_selling_price=unit_price,
+                line_total=round(qty * unit_price, 2),
+                source=record.source or "MANUAL",
+                payment_method=None,
+                sold_at=sold_at,
+            )
+        )
+
+    return results

@@ -62,6 +62,10 @@ class ShopResponse(BaseModel):
 
 class NearbyShopResponse(ShopResponse):
     distance_meters: float
+    
+class MyShopResponse(ShopResponse):
+    shop_role: str
+    joined_at: datetime
 
 
 class ShopMemberAddRequest(BaseModel):
@@ -77,3 +81,35 @@ class ShopMemberResponse(BaseModel):
     joined_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+    
+class ShopUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=150)
+    description: str | None = None
+    phone: str | None = Field(default=None, min_length=6, max_length=15)
+    whatsapp_number: str | None = Field(default=None, max_length=15)
+    address_line: str | None = Field(default=None, min_length=3)
+    city: str | None = Field(default=None, min_length=2, max_length=100)
+    state: str | None = Field(default=None, min_length=2, max_length=100)
+    postal_code: str | None = Field(default=None, max_length=10)
+    participation_mode: Literal["BASIC", "INTELLIGENCE"] | None = None
+    show_products: bool | None = None
+    show_prices: bool | None = None
+    show_stock_status: bool | None = None
+
+    @field_validator("name", "phone", "address_line", "city", "state")
+    @classmethod
+    def strip_non_empty_if_set(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("This field cannot be empty")
+        return value
+
+    @field_validator("description", "whatsapp_number", "postal_code")
+    @classmethod
+    def strip_optional_strings(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None

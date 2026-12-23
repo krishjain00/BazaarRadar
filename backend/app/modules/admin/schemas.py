@@ -1,5 +1,5 @@
 import uuid
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class AdminOverviewOut(BaseModel):
@@ -12,3 +12,18 @@ class AdminOverviewOut(BaseModel):
 
 class ShopStatusUpdate(BaseModel):
     status: str
+
+
+class AdminShopOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    owner_name: str
+    phone: str
+    address_line: str
+    city: str
+    state: str
+    status: str
+    participation_mode: str
+    inventory_count: int
+
+    model_config = ConfigDict(from_attributes=True)
